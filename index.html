@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HealthScale — read the code you're made of</title>
+  <meta name="claude:search" content="A black-and-white cinematic website for a DNA and RNA health brand called HealthScale. Scrolling zooms from a cell into its nucleus, a chromosome and a double helix, then shows DNA being transcribed into RNA and protein. It has an in-browser transcription lab, test panels, a sample report and a waitlist, and ends with a burst of colour. A scroll-driven genomics landing page with particle visuals and HUD readouts." />
+  <meta name="description" content="HealthScale reads your DNA and RNA and turns them into clear, actionable health insight." />
+  <meta name="theme-color" content="#000000" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="cursor" id="cursor" aria-hidden="true"></div>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" id="nav">
+    <a class="logo" href="#top"><span class="logo__dot" aria-hidden="true"></span>healthscale</a>
+    <nav aria-label="Primary">
+      <ul class="nav__links" id="nav-links">
+        <li><a href="#services">Services</a></li>
+        <li><a href="#lab">Lab</a></li>
+        <li><a href="#panels">Panels</a></li>
+        <li><a href="#soon">Coming soon</a></li>
+        <li><a href="#contact">Contact</a></li>
+      </ul>
+    </nav>
+    <div class="nav__right">
+      <button class="snd" type="button" data-sound aria-pressed="false"><span class="snd__dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Sound</button>
+      <a class="pill pill--light" href="#contact">Get early access</a>
+      <button class="nav__menu" id="nav-menu" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Open menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- HUD readout (journey) -->
+  <div class="hud hud--fixed" id="hud" aria-hidden="true">
+    <div><span>field</span> <b id="hud-field">30.0 µm</b></div>
+    <div><span>zoom</span> <b id="hud-zoom">×1.0</b></div>
+    <div><span>scene</span> <b id="hud-scene">cell</b></div>
+  </div>
+
+  <!-- Sound pill -->
+  <button class="sound-pill" type="button" data-sound aria-pressed="false">
+    <span class="sound-pill__wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="sound-pill__label">Sound</span>
+    <b class="sound-pill__state">off</b>
+    <span class="sound-pill__hint">tap to turn on</span>
+  </button>
+
+  <main id="main" tabindex="-1">
+
+    <!-- ============ 1. JOURNEY (hero) ============ -->
+    <section class="journey" id="top" aria-labelledby="hero-title">
+      <div class="pin">
+        <canvas class="fill" id="journey-canvas" aria-hidden="true"></canvas>
+        <div class="journey__intro" data-show="0,0.11">
+          <p class="kicker">HealthScale · DNA &amp; RNA health intelligence</p>
+          <h1 id="hero-title" class="mega">sequence. decode.<br />act.</h1>
+          <p class="lede">Your DNA is the manual you were born with. Your RNA is what your body is doing with it right now. We read both and turn them into steps you can take with your doctor.</p>
+          <div class="row">
+            <a class="pill pill--light" href="#contact">Get early access <span aria-hidden="true">→</span></a>
+            <a class="pill pill--ghost" href="#lab">Try the lab</a>
+          </div>
+        </div>
+        <p class="say" data-show="0.15,0.31">Follow the strand.</p>
+        <p class="say" data-show="0.47,0.63">Inside every nucleus,<br />46 chromosomes.</p>
+        <p class="say" data-show="0.69,0.83">Unwind one,<br />and you find the code.</p>
+        <p class="say" data-show="0.88,1.01">Beneath the skin,<br />health is written in four letters.</p>
+      </div>
+    </section>
+
+    <!-- ============ 2. APPROACH ============ -->
+    <section class="approach" id="approach" aria-labelledby="approach-title">
+      <div class="wrap">
+        <h2 id="approach-title" class="label-big">Approach</h2>
+        <p class="words" id="words">One sample, two molecules, the whole picture. Sequencing, expression and interpretation under one roof: no ten-week wait, no jargon-filled PDF, no result you can't act on.</p>
+      </div>
+    </section>
+
+    <!-- ============ 3. READER (central dogma) ============ -->
+    <section class="reader" id="reader" aria-labelledby="reader-title">
+      <div class="pin reader__pin" id="reader-pin">
+        <div class="tag-hud" aria-hidden="true">
+          <div><span>ribosome</span></div>
+          <div><span>light</span> <b>follows the cursor</b></div>
+          <div><span>rate</span> <b>≈6 aa / s</b></div>
+        </div>
+        <h2 id="reader-title" class="sr-only">How a cell reads its DNA</h2>
+        <figure class="stage" id="stage" data-step="0" aria-hidden="true">
+          <div class="stage__row stage__row--lab"><span>DNA · coding 5′</span><span id="stage-step">1 / 5</span></div>
+          <div class="stage__row stage__row--seq" id="row-coding"></div>
+          <div class="stage__row stage__row--seq stage__row--tpl" id="row-template"></div>
+          <div class="stage__row stage__row--lab stage__row--rnalab"><span>mRNA 5′</span><span></span></div>
+          <div class="stage__row stage__row--seq stage__row--rna" id="row-rna"></div>
+          <div class="stage__row stage__row--aa" id="row-protein"></div>
+          <span class="stage__reader"></span>
+        </figure>
+        <ol class="caps" id="caps">
+          <li>A cell reads its DNA.</li>
+          <li>One gene at a time.</li>
+          <li>It copies the gene into RNA: a message, not the manual.</li>
+          <li>Every three letters name one amino acid.</li>
+          <li>They fold into protein. That's where every health story begins.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ============ 4. SERVICES (light) ============ -->
+    <section class="services light" id="services" data-light aria-labelledby="services-title">
+      <div class="pin services__pin">
+        <div class="services__left">
+          <p class="kicker kicker--dark">Services</p>
+          <h2 id="services-title" class="h2">From one sample<br />to a plan you can use.</h2>
+          <ol class="steps" id="steps">
+            <li class="is-on">
+              <span class="steps__n">01 · sequence</span>
+              <div>
+                <h3>DNA</h3>
+                <p>The manual you were born with: inherited risk, medicine response and carrier status.</p>
+                <small>Whole genome · Hereditary risk · Pharmacogenomics · Carrier screening</small>
+              </div>
+            </li>
+            <li>
+              <span class="steps__n">02 · express</span>
+              <div>
+                <h3>RNA</h3>
+                <p>What your body is doing today. Expression changes with sleep, stress, infection and treatment.</p>
+                <small>RNA-seq · Immune signatures · Longitudinal tracking</small>
+              </div>
+            </li>
+            <li>
+              <span class="steps__n">03 · decode</span>
+              <div>
+                <h3>AI + clinicians</h3>
+                <p>Models flag what matters, genetic counsellors check it, and you get plain language.</p>
+                <small>Variant classification · Risk models · Counsellor review</small>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <div class="services__right">
+          <canvas class="fill" id="svc-canvas" aria-hidden="true"></canvas>
+          <p class="svc-cap" id="svc-cap" aria-hidden="true">sketch · 2 strands, 34 base pairs</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 5. LAB ============ -->
+    <section class="lab-sec" id="lab" aria-labelledby="lab-title">
+      <div class="wrap">
+        <p class="kicker">Transcription lab</p>
+        <h2 id="lab-title" class="h2">Run the central dogma yourself.</h2>
+        <p class="muted narrow">Paste a DNA coding strand (5′→3′). It's copied to mRNA and translated with the standard genetic code, all in your browser.</p>
+
+        <div class="lab">
+          <form class="lab__in" id="lab-form" novalidate>
+            <label for="lab-seq" class="flabel">DNA sequence</label>
+            <textarea id="lab-seq" rows="5" spellcheck="false" autocomplete="off" aria-describedby="lab-help lab-error">ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG</textarea>
+            <p class="help" id="lab-help">Letters A, T, G and C. U is read as T, and spaces and numbers are ignored.</p>
+            <p class="err" id="lab-error" role="alert"></p>
+            <label class="check"><input type="checkbox" id="lab-start" checked /> Start at the first ATG</label>
+            <div class="chips" role="group" aria-label="Example sequences">
+              <button type="button" class="chip" data-preset="ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG">Textbook</button>
+              <button type="button" class="chip" data-preset="ATGTTTGTGAATCAGCACCTGTGCGGCTCACACCTGGTGGAAGCTCTCTACCTAGTGTGCGGGGAACGAGGCTTCTTCTACACACCCAAGACCTAA">Insulin B-chain</button>
+              <button type="button" class="chip" data-preset="random">Random</button>
+            </div>
+            <button class="pill pill--light" type="submit">Transcribe &amp; translate →</button>
+          </form>
+          <div class="lab__out" aria-live="polite">
+            <div class="stats">
+              <div><span>length</span><b id="o-len">0</b><small>bp</small></div>
+              <div><span>GC</span><b id="o-gc">0</b><small>%</small></div>
+              <div><span>codons</span><b id="o-cod">0</b></div>
+              <div><span>protein</span><b id="o-aa">0</b><small>aa</small></div>
+            </div>
+            <p class="mlabel">template · 3′→5′</p>
+            <div class="seq" id="o-tpl"></div>
+            <p class="mlabel">mRNA · 5′→3′</p>
+            <div class="seq" id="o-rna"></div>
+            <p class="mlabel">translation</p>
+            <div class="codons" id="o-pro"></div>
+            <p class="oneletter"><span class="mlabel">one-letter</span> <code id="o-one">—</code></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 6. PANELS ============ -->
+    <section class="panels" id="panels" aria-labelledby="panels-title">
+      <div class="pin panels__pin">
+        <div class="panels__top">
+          <h2 id="panels-title" class="kicker">Test panels · DNA &amp; RNA</h2>
+          <p class="counter" aria-hidden="true"><b id="p-idx">01</b> — <span id="p-total">10</span></p>
+        </div>
+        <div class="portal" aria-hidden="true">
+          <div class="portal__ring" id="portal-ring"></div>
+          <div class="portal__core"><b id="p-mol">DNA</b><span id="p-num">01</span></div>
+        </div>
+        <div class="panel-card" id="panel-card" aria-live="polite">
+          <p class="panel-card__kind" id="p-kind">DNA panel</p>
+          <h3 class="panel-card__title" id="p-title">Hereditary cancer</h3>
+          <p class="panel-card__desc" id="p-desc"></p>
+          <ul class="markers" id="p-genes"></ul>
+        </div>
+        <div class="panels__actions">
+          <a class="pill pill--light" href="#contact" id="p-cta">Join the waitlist →</a>
+          <button class="link-btn" type="button" id="p-all">Show all panels (10)</button>
+        </div>
+        <p class="scroll-hint" aria-hidden="true">scroll to move through panels</p>
+      </div>
+    </section>
+
+    <dialog class="modal" id="all-modal" aria-labelledby="all-title">
+      <div class="modal__head">
+        <h3 id="all-title">All panels</h3>
+        <form method="dialog"><button class="x" aria-label="Close">×</button></form>
+      </div>
+      <div class="chips" role="group" aria-label="Filter panels">
+        <button type="button" class="chip is-on" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-filter="dna" aria-pressed="false">DNA</button>
+        <button type="button" class="chip" data-filter="rna" aria-pressed="false">RNA</button>
+      </div>
+      <ul class="all-grid" id="all-grid"></ul>
+    </dialog>
+
+    <!-- ============ 7. REPORT ============ -->
+    <section class="report-sec" id="report" aria-labelledby="report-title">
+      <h2 class="giant" id="report-title">Sample report</h2>
+      <div class="wrap report">
+        <div class="screen">
+          <div class="screen__bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>app.healthscale / report / sample-0001</span><em>illustrative data</em></div>
+          <div class="screen__body">
+            <div class="sum">
+              <div><span>findings</span><b>5</b></div>
+              <div><span>talk to your doctor</span><b>2</b></div>
+              <div><span>reviewed by</span><b>counsellor</b></div>
+            </div>
+            <table class="vt">
+              <caption class="sr-only">Illustrative findings</caption>
+              <thead><tr><th scope="col">Gene</th><th scope="col">Result</th><th scope="col">What it means</th><th scope="col">Status</th></tr></thead>
+              <tbody>
+                <tr><td><b>CYP2C19</b><i>DNA</i></td><td><code>*1/*2</code></td><td>Intermediate metabolizer. Some medicines, such as clopidogrel, may work less well.</td><td><span class="st st--act">Discuss</span></td></tr>
+                <tr><td><b>SLCO1B1</b><i>DNA</i></td><td><code>rs4149056 T/C</code></td><td>Decreased function. Higher chance of muscle side effects with some statins.</td><td><span class="st st--act">Discuss</span></td></tr>
+                <tr><td><b>APOE</b><i>DNA</i></td><td><code>ε3/ε3</code></td><td>The most common genotype. No added risk flagged.</td><td><span class="st">No action</span></td></tr>
+                <tr><td><b>MTHFR</b><i>DNA</i></td><td><code>C677T C/T</code></td><td>A very common variant. Guidelines suggest no treatment change.</td><td><span class="st">No action</span></td></tr>
+                <tr><td><b>IFN signature</b><i>RNA</i></td><td><code>1.4× baseline</code></td><td>Mild immune activation, often after a recent infection. Retest in 6 weeks.</td><td><span class="st st--watch">Track</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="report__side">
+          <p class="lead">Every finding says what it means and what to do next, in words you can take to your doctor.</p>
+          <dl class="meta">
+            <div><dt>Sample</dt><dd>Saliva for DNA · blood for RNA</dd></div>
+            <div><dt>Assays</dt><dd>Whole-genome sequencing · RNA-seq</dd></div>
+            <div><dt>Standards</dt><dd>ACMG/AMP variant criteria · CPIC drug guidelines</dd></div>
+            <div><dt>Review</dt><dd>Genetic counsellor sign-off</dd></div>
+            <div><dt>Delivery</dt><dd>Web app + PDF for your doctor</dd></div>
+          </dl>
+          <p class="fine">Sample values for illustration only. This is not a real person's data.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 8. COMING SOON ============ -->
+    <section class="soon" id="soon" aria-labelledby="soon-title">
+      <div class="wrap soon__in">
+        <canvas class="soon__orb" id="soon-canvas" aria-hidden="true"></canvas>
+        <p class="kicker">Under construction · name withheld</p>
+        <h2 id="soon-title" class="h1c">Something alive</h2>
+        <p class="muted">is being sequenced.</p>
+        <div class="brief">
+          <div class="brief__head"><span>Confidential brief</span><span>Rev. 2026.12</span></div>
+          <p>A <span class="redact">monthly at-home</span> sample that tracks <span class="redact">immune and inflammation</span> genes in <span class="redact">near real time</span>.</p>
+          <p>Built on <span class="redact">RNA sequencing</span>, a <span class="redact">longitudinal baseline</span> and <span class="redact">clinician-reviewed</span> AI.</p>
+          <p>Status: private beta, invite only.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 9. UNIVERSE (colour payoff) ============ -->
+    <section class="universe" id="universe" aria-labelledby="uni-title">
+      <div class="pin universe__pin" id="uni-pin">
+        <canvas class="fill" id="uni-canvas" aria-hidden="true"></canvas>
+        <div class="tag-hud tag-hud--uni" aria-hidden="true">
+          <div><span>transcript</span></div>
+          <div><span>strands</span> <b id="u-strands">2</b></div>
+          <div><span>colour</span> <b id="u-color">0%</b></div>
+          <div><span>T → U</span> <b id="u-swap">0</b></div>
+        </div>
+        <p class="say say--uni" data-show="0.02,0.22">Everything written in DNA…</p>
+        <p class="say say--uni" data-show="0.26,0.5">…is spoken back as RNA.</p>
+        <h2 class="uni-final" id="uni-title" data-show="0.78,1.2">Every genome is a universe.<br />We help you read it.</h2>
+      </div>
+    </section>
+
+    <!-- ============ 10. NUMBERS + FAQ (light) ============ -->
+    <section class="facts light" id="faq" data-light aria-labelledby="faq-title">
+      <div class="wrap">
+        <ul class="numbers">
+          <li><b data-count="3.2" data-dec="1">0</b><span>billion</span><p>DNA letters in each copy of your genome</p></li>
+          <li><b data-count="20000" data-sep="1">0</b><span>genes</span><p>code for protein, about 1–2% of the genome</p></li>
+          <li><b data-count="99.9" data-dec="1">0</b><span>%</span><p>of DNA is shared by any two people</p></li>
+          <li><b data-count="64">0</b><span>codons</span><p>spell out 20 amino acids and a stop signal</p></li>
+        </ul>
+        <div class="faq">
+          <h2 id="faq-title" class="h2"><span class="dim">Fewer myths.</span><br />More molecules.</h2>
+          <div>
+            <details><summary>What's the difference between a DNA test and an RNA test?</summary><p>DNA is the instruction set you inherit, and it stays essentially the same for life. RNA is the working copy your cells make from it, and it rises and falls with what's happening in your body. DNA shows what <em>could</em> happen. RNA shows what <em>is</em> happening.</p></details>
+            <details><summary>Can a genetic test diagnose a disease?</summary><p>Usually not by itself. Most results show risk or response, not a diagnosis. Findings should be confirmed and interpreted with a doctor or genetic counsellor, so every report is written to be shared with them.</p></details>
+            <details><summary>Why would my RNA change?</summary><p>Cells switch genes on and off in response to infection, stress, sleep, exercise, food and medicine. Measuring RNA more than once shows those shifts.</p></details>
+            <details><summary>Who can see my genetic data?</summary><p>You decide. HealthScale is designed so that your data is encrypted, is never sold, and is shared only with the people you choose.</p></details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 11. CONTACT ============ -->
+    <section class="contact" id="contact" aria-labelledby="contact-title">
+      <div class="wrap">
+        <p class="kicker">Contact</p>
+        <h2 class="mega mega--contact" id="contact-title">Let's read<br />your code.</h2>
+        <form class="wl" id="wl" novalidate>
+          <div>
+            <label class="flabel" for="wl-email">Email</label>
+            <input id="wl-email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" aria-describedby="wl-err" />
+          </div>
+          <div>
+            <label class="flabel" for="wl-int">Interested in</label>
+            <select id="wl-int"><option value="both">DNA + RNA</option><option value="dna">DNA only</option><option value="rna">RNA only</option></select>
+          </div>
+          <button class="pill pill--light" type="submit" id="wl-btn">Join the waitlist</button>
+          <p class="err" id="wl-err" role="alert"></p>
+          <p class="ok" id="wl-ok" role="status"></p>
+        </form>
+        <div class="mail">
+          <span id="mail-addr">hello@healthscale.example</span>
+          <button class="pill pill--light pill--sm" type="button" id="copy">Copy email</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>© 2026 HealthScale</p>
+    <p class="foot__note">For education only. Not medical advice, and not a substitute for a consultation with a qualified clinician.</p>
+    <a href="#top">Back to top ↑</a>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="script.js" defer></script>
+</body>
+</html>
