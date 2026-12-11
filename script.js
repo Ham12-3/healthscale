@@ -50,7 +50,7 @@
      Point clouds: cell, chromosome, double helix
      ========================================================= */
   function buildClouds(N) {
-    const cell = new Float32Array(N * 3), chrom = new Float32Array(N * 3), helix = new Float32Array(N * 3), jit = new Float32Array(N);
+    const cell = new Float32Array(N * 3), chrom = new Float32Array(N * 3), helix = new Float32Array(N * 3), scatter = new Float32Array(N * 3), jit = new Float32Array(N);
     const put = (arr, i, x, y, z) => { arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z; };
     const sph = (r) => { const t = rand() * Math.PI * 2, p = Math.acos(2 * rand() - 1); return [r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t)]; };
     for (let i = 0; i < N; i++) {
@@ -80,8 +80,11 @@
         const yq = Math.round(yy / 0.085) * 0.085, ang = yq * 5.2, u = rand() * 2 - 1;
         put(helix, i, 0.36 * Math.cos(ang) * u, yq, 0.36 * Math.sin(ang) * u);
       }
+
+      // loose chromatin filling the nucleus, before it condenses
+      put(scatter, i, (rand() * 2 - 1) * 2.4, (rand() * 2 - 1) * 1.6, (rand() * 2 - 1) * 1.6);
     }
-    return { shapes: [cell, chrom, helix], jit };
+    return { shapes: [cell, chrom, helix, scatter], jit };
   }
 
   function drawCloud(s, cloud, st) {
@@ -91,7 +94,7 @@
     const F = Math.min(w, h) * 1.05;
     const cy = h / 2, ox = cx * w;
     const cr = Math.cos(rot), sr = Math.sin(rot), ct = Math.cos(0.22), stt = Math.sin(0.22);
-    ctx.clearRect(0, 0, w, h);
+    if (!st.keep) ctx.clearRect(0, 0, w, h);
     if (st.glow) {
       const gr = Math.min(w, h) * (1.2 / D);
       const g = ctx.createRadialGradient(ox, cy, 0, ox, cy, gr);
@@ -167,28 +170,189 @@
 
   /* =========================================================
      Scene 1 — journey into the cell
+     Two layers: a WebGL cell under a phase-contrast microscope,
+     and a particle layer for the falling strand and the molecules.
      ========================================================= */
-  const journey = $("#top");
-  const jS = new Surface($("#journey-canvas"));
+  const journey = $("#top"), hero = $("#hero");
+  const lin = (p, a, b) => clamp((p - a) / (b - a), 0, 1);
+  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const narrow = () => innerWidth < 900 && innerHeight > innerWidth * 0.9;
+  const jS = new Surface($("#journey-pts"));
   const jCloud = buildClouds(window.innerWidth < 700 ? 1900 : 3000);
   const hud = $("#hud"), hudField = $("#hud-field"), hudZoom = $("#hud-zoom"), hudScene = $("#hud-scene");
-  const FOV = [[0, 30e-6], [0.42, 7e-6], [0.58, 2.6e-6], [0.82, 24e-9], [1, 3.4e-9]];
+  const jm = { x: -1e4, y: -1e4 };
+  addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") { jm.x = e.clientX; jm.y = e.clientY; } }, { passive: true });
+
+  // field of view, log-interpolated so the dive has a constant apparent speed
+  const FOV = [[0, 30e-6], [0.52, 2.2e-6], [0.64, 1.6e-6], [0.84, 24e-9], [1, 3.4e-9]];
   const fovAt = (p) => {
     for (let i = 1; i < FOV.length; i++) if (p <= FOV[i][0]) {
-      const [p0, v0] = FOV[i - 1], [p1, v1] = FOV[i], t = (p - p0) / (p1 - p0);
-      return Math.exp(lerp(Math.log(v0), Math.log(v1), t));
+      const [p0, v0] = FOV[i - 1], [p1, v1] = FOV[i], k = (p - p0) / (p1 - p0);
+      return Math.exp(lerp(Math.log(v0), Math.log(v1), k));
     }
     return FOV[FOV.length - 1][1];
   };
-  function journeyState(p) {
-    if (p < 0.42) return { a: 0, b: 1, m: 0, D: lerp(3.1, 0.72, seg(p, 0.1, 0.42)) };
-    if (p < 0.58) return { a: 0, b: 1, m: seg(p, 0.42, 0.58), D: lerp(0.72, 2.7, seg(p, 0.42, 0.58)) };
-    if (p < 0.68) return { a: 1, b: 2, m: 0, D: lerp(2.7, 2.4, (p - 0.58) / 0.1) };
-    if (p < 0.82) return { a: 1, b: 2, m: seg(p, 0.68, 0.82), D: 2.4 };
-    return { a: 1, b: 2, m: 1, D: lerp(2.4, 0.5, seg(p, 0.82, 1)) };
-  }
-  const sceneName = (p) => (p < 0.3 ? "cell" : p < 0.47 ? "nucleus" : p < 0.7 ? "chromosome" : "double helix");
+  const sceneName = (p) => (p < 0.2 ? "cell" : p < 0.47 ? "nucleus" : p < 0.7 ? "chromosome" : "double helix");
+  const NUC = [0.045, 0.02]; // nucleus centre inside the cell, in cell units
 
+  /* ---------- WebGL cell ---------- */
+  const FRAG = `
+precision highp float;
+uniform vec2 uRes, uShift, uFocus, uMouse;
+uniform float uTime, uZoom, uFade;
+float h21(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1.,0.)),u.x), mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.,1.)),u.x), u.y); }
+float fbm(vec2 p){ float v=0., a=.55; for(int i=0;i<5;i++){ v+=a*vnoise(p); p=mat2(1.6,1.2,-1.2,1.6)*p+vec2(3.1,1.7); a*=.48; } return v; }
+vec2 turn(vec2 p,float a){ float c=cos(a), s=sin(a); return vec2(c*p.x-s*p.y, s*p.x+c*p.y); }
+float specks(vec2 p, float n, float keep){
+  vec2 g=p*n, id=floor(g), f=fract(g)-.5; float h=h21(id); if(h<keep) return 0.;
+  vec2 o=vec2(h21(id+5.3), h21(id+9.1))-.5; return smoothstep(.16,.0,length(f-o*.6))*(h-keep)/(1.-keep); }
+float fibre(vec2 p){ float f=1.-abs(fbm(p)*2.-1.); return f*f*f*f*f; }
+void main(){
+  vec2 sc=(gl_FragCoord.xy-.5*uRes)/uRes.y;
+  vec2 m=(uMouse-.5*uRes)/uRes.y;
+  float t=uTime;
+  vec2 q=(sc-uShift)/uZoom+uFocus;
+  // background: drifting vesicles and debris, two depths
+  vec3 col=vec3(specks(sc+vec2(t*.006,t*.002),24.,.982)*.55 + specks(sc*1.3+vec2(-t*.003,0.)+7.,58.,.99)*.3);
+  col+=vec3(.025)*fbm(sc*3.+t*.02);
+  // membrane, wobbling slowly
+  float r=length(q), a=atan(q.y,q.x);
+  float R=.34*(1.+.05*(fbm(vec2(a*1.6+3.,t*.12))-.5)+.01*sin(a*6.+t*.5));
+  float d=r-R;
+  float px=1./(uRes.y*uZoom);
+  float rim=exp(-pow(d/max(.0065,px*1.5),2.));
+  float halo=smoothstep(-.004,.004,d)*exp(-max(d,0.)/.06)*.32;
+  float inside=smoothstep(.003,-.003,d);
+  // cytoplasm: streaming texture, granules
+  vec2 cq=turn(q, t*.04+.22/(r+.2));
+  float cy=fbm(cq*8.+t*.03);
+  vec3 cell=vec3(.05+.22*cy*cy)+specks(cq,64.,.9)*.6+specks(cq+2.,150.,.95)*.35;
+  cell*=.75+.25*smoothstep(-.06,0.,d);
+  // nucleus with envelope, pores and chromatin
+  vec2 nq=q-vec2(NUCX,NUCY);
+  float nr=length(nq), na=atan(nq.y,nq.x);
+  float NR=.15*(1.+.04*(fbm(vec2(na*1.4+9.,t*.09))-.5));
+  float nd=nr-NR;
+  float nin=smoothstep(.002,-.002,nd);
+  float pores=smoothstep(.7,1.,sin(na*56.)*.5+.5);
+  float env=exp(-pow(nd/max(.0035,px*1.4),2.))*(1.-.55*pores);
+  vec2 kq=turn(nq,t*.015);
+  float chrom=fbm(kq*20.+t*.02);
+  float fine=smoothstep(2.5,8.,uZoom);
+  float fb=fibre(kq*13.+4.)*(1.-fine*.4)+fibre(kq*70.+t*.03)*fine;
+  vec3 nuc=vec3(.05)+vec3(.4)*fb*(.3+chrom)*(1.-.35*fine)+specks(kq,120.,.93)*.22*fine;
+  nuc+=smoothstep(.034,.022,length(nq-vec2(-.035,.03)))*(.12+.16*fbm(nq*80.));
+  cell=mix(cell,nuc,nin)+env*.85;
+  col=mix(col+halo,cell,inside)+rim;
+  // the microscope light follows the cursor
+  col*=1.+.35*exp(-dot(sc-m,sc-m)*7.);
+  col*=1.-.5*dot(sc,sc);
+  col+=(h21(gl_FragCoord.xy+fract(t)*91.)-.5)*.035;
+  gl_FragColor=vec4(clamp(col,0.,1.)*uFade,1.);
+}`.replace("NUCX", NUC[0].toFixed(3)).replace("NUCY", NUC[1].toFixed(3));
+  const glC = $("#journey-gl");
+  let gl = null, U = {}, glScale = 0.62, ft = 16;
+  try {
+    gl = glC.getContext("webgl", { antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
+    if (gl) {
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+      gl.bindAttribLocation(prog, 0, "p");
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      ["uRes", "uShift", "uFocus", "uMouse", "uTime", "uZoom", "uFade"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+    }
+  } catch (err) { console.warn("HealthScale: WebGL cell unavailable, using the 2D fallback.", err); gl = null; }
+  const sizeGL = () => {
+    if (!gl) return;
+    const d = Math.min(window.devicePixelRatio || 1, 2) * glScale;
+    glC.width = Math.max(1, Math.round(glC.clientWidth * d)); glC.height = Math.max(1, Math.round(glC.clientHeight * d));
+    gl.viewport(0, 0, glC.width, glC.height);
+  };
+  if (gl) new ResizeObserver(sizeGL).observe(glC); else glC.style.display = "none";
+  sizeGL();
+
+  /* ---------- the falling strand: a short DNA fragment ---------- */
+  const SN = window.innerWidth < 700 ? 760 : 1300;
+  const SS = new Float32Array(SN), SP = new Float32Array(SN), SU = new Float32Array(SN), SD = new Float32Array(SN);
+  for (let i = 0; i < SN; i++) {
+    const s = rand() - 0.5;
+    SD[i] = rand();
+    if (i % 9 < 7) { SS[i] = s; SP[i] = s * Math.PI * 2 * 2.6 + (i % 2) * Math.PI; SU[i] = 1 + gauss() * 0.06; }
+    else { const sq = Math.round(s * 30) / 30; SS[i] = sq; SP[i] = sq * Math.PI * 2 * 2.6; SU[i] = rand() * 1.8 - 0.9; }
+  }
+  const BX = [...Array(6)].map(() => new Float32Array(SN * 2)), BN = new Int32Array(6);
+  function drawStrand(ctx, W, H, tl, time, cx, cy) {
+    if (tl >= 1) return;
+    const mob = narrow();
+    const len = Math.min(H * (mob ? 0.3 : 0.5), 500), rad = len * 0.09;
+    const sx = W * (mob ? 0.66 : 0.47) - cx, sy = H * (mob ? 0.14 : 0.27) - cy;
+    const R0 = Math.hypot(sx, sy), a0 = Math.atan2(sy, sx), e = ease(tl);
+    const ang = a0 - e * Math.PI * 1.7, R = R0 * Math.pow(1 - tl, 1.25);
+    const bx = cx + R * Math.cos(ang), by = cy + R * Math.sin(ang) + (RM ? 0 : Math.sin(time * 1.1) * 7 * (1 - tl));
+    const th = Math.atan2(cy - by, cx - bx), c = Math.cos(th), s = Math.sin(th);
+    const sc = 1 - 0.82 * Math.pow(tl, 0.85), tid = seg(tl, 0.25, 0.8), spin = time * 1.3 + tl * 7;
+    BN.fill(0);
+    for (let i = 0; i < SN; i++) {
+      const ph = SP[i] + spin, depth = Math.sin(ph) * 0.5 + 0.5;
+      const ax = SS[i] * len * sc * (1 + tid * 1.5), ac = Math.cos(ph) * SU[i] * rad * sc * (1 - tid * 0.5);
+      let x = bx + ax * c - ac * s, y = by + ax * s + ac * c;
+      // past the tidal limit each point peels off, orbits and falls in
+      const det = ease(clamp((tl - (0.4 + SD[i] * 0.35)) / 0.25, 0, 1));
+      if (det > 0) {
+        const rx = x - cx, ry = y - cy, rr = Math.hypot(rx, ry), aa = Math.atan2(ry, rx) - det * (2 + SD[i] * 2.4), r2 = rr * (1 - 0.92 * det);
+        x = lerp(x, cx + r2 * Math.cos(aa), det); y = lerp(y, cy + r2 * Math.sin(aa), det);
+        if (det > 0.88 && SD[i] > 0.5) continue;
+      }
+      if (tl < 0.35) {
+        const dx = x - jm.x, dy = y - jm.y, dd = dx * dx + dy * dy;
+        if (dd < 10000) { const f = (1 - dd / 10000) * 28 * (1 - tl / 0.35), l = Math.sqrt(dd) || 1; x += (dx / l) * f; y += (dy / l) * f; }
+      }
+      const b = Math.min(5, ((Math.abs(SU[i]) < 0.95 ? 0.55 : 1) * depth * 6) | 0);
+      BX[b][BN[b] * 2] = x; BX[b][BN[b] * 2 + 1] = y; BN[b]++;
+    }
+    const z = mob ? 1.15 : 1;
+    for (let b = 0; b < 6; b++) {
+      const g = 105 + b * 30, sz = (1.1 + b * 0.28) * z;
+      ctx.fillStyle = `rgb(${g},${g},${g})`;
+      const L = BX[b];
+      for (let k = 0; k < BN[b]; k++) ctx.fillRect(L[k * 2] - sz / 2, L[k * 2 + 1] - sz / 2, sz, sz);
+    }
+  }
+
+  function drawCellFallback(ctx, W, H, ux, uy, Z, fade) {
+    if (fade <= 0.01) return;
+    const x = W / 2 + ux * H, y = H / 2 - uy * H, r = 0.34 * Z * H;
+    const g = ctx.createRadialGradient(x, y, r * 0.9, x, y, r * 1.25);
+    g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.3, `rgba(255,255,255,${0.9 * fade})`); g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.25, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // molecules after the dive: scattered chromatin → X chromosome → double helix
+  function cloudState(p) {
+    if (p < 0.64) return { a: 3, b: 1, m: seg(p, 0.5, 0.64), D: 2.7 };
+    if (p < 0.7) return { a: 1, b: 2, m: 0, D: lerp(2.7, 2.4, (p - 0.64) / 0.06) };
+    if (p < 0.84) return { a: 1, b: 2, m: seg(p, 0.7, 0.84), D: 2.4 };
+    return { a: 1, b: 2, m: 1, D: lerp(2.4, 0.5, seg(p, 0.84, 1)) };
+  }
+
+  function showWindows(root, p) {
+    $$("[data-win]", root).forEach((el) => {
+      const [a, b, c, d] = el.dataset.win.split(",").map(Number);
+      const o = seg(p, a, b) * (1 - seg(p, c, d));
+      el.style.opacity = o.toFixed(3);
+      el.style.filter = o < 0.99 ? `blur(${((1 - o) * 12).toFixed(1)}px)` : "none";
+      el.style.visibility = o <= 0.002 ? "hidden" : "visible";
+    });
+  }
   function showRanges(root, p) {
     $$("[data-show]", root).forEach((el) => {
       const [a, b] = el.dataset.show.split(",").map(Number);
@@ -200,18 +364,55 @@
     });
   }
 
-  function renderJourney(t) {
-    const p = progress(journey);
-    const st = journeyState(p);
-    const wide = jS.w > 900;
-    drawCloud(jS, jCloud, {
-      ...st, rot: lerp(0.4 * Math.sin(t * 0.3 + p * 4), t * 0.3 + p * 2, seg(p, 0.64, 0.8)), alpha: 1 - seg(p, 0.94, 1), ink: "#fff", glow: 1 - seg(p, 0.85, 1),
-      cx: wide ? lerp(0.66, 0.5, seg(p, 0.05, 0.25)) : 0.5,
-    });
-    showRanges(journey, p);
-    const f = fovAt(p);
-    hudField.textContent = f >= 1e-6 ? (f * 1e6).toFixed(1) + " µm" : (f * 1e9).toFixed(1) + " nm";
-    const z = 30e-6 / f;
+  let glCleared = false;
+  function renderJourney(t, dt) {
+    const p = progress(journey), mob = narrow();
+    const { x: ctx, w: W, h: H } = jS;
+    const fov = fovAt(p), Z = (mob ? 0.55 : 1) * (30e-6 / Math.max(fov, 2.2e-6));
+    // the cell starts beside the headline and drifts to the centre as we dive
+    const kc = ease(lin(p, 0, 0.35)), kf = ease(lin(p, 0.05, 0.45));
+    const sh = mob ? [0, lerp(0.16, 0, kc)] : [lerp(0.3, 0, kc), lerp(0.06, 0, kc)];
+    const fo = [NUC[0] * kf, NUC[1] * kf];
+    const fade = (1 - 0.8 * seg(p, 0.46, 0.6)) * (1 - seg(p, 0.64, 0.76));
+    if (gl) {
+      if (fade > 0.002) {
+        const t0 = performance.now();
+        const k = glC.width / Math.max(1, glC.clientWidth);
+        gl.uniform2f(U.uRes, glC.width, glC.height);
+        gl.uniform2f(U.uShift, sh[0], sh[1]);
+        gl.uniform2f(U.uFocus, fo[0], fo[1]);
+        gl.uniform2f(U.uMouse, jm.x * k, glC.height - jm.y * k);
+        gl.uniform1f(U.uTime, t + 3);
+        gl.uniform1f(U.uZoom, Z);
+        gl.uniform1f(U.uFade, fade);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        glCleared = false;
+        // keep the frame rate: drop the shader's resolution on slow machines
+        ft = lerp(ft, dt * 1000, 0.05);
+        if (ft > 30 && glScale > 0.3 && performance.now() - t0 < 100) { glScale -= 0.06; sizeGL(); ft = 16; }
+      } else if (!glCleared) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); glCleared = true; }
+    }
+    // nucleus position on screen: where the strand falls
+    const nx = W / 2 + (sh[0] + (NUC[0] - fo[0]) * Z) * H, ny = H / 2 - (sh[1] + (NUC[1] - fo[1]) * Z) * H;
+    ctx.clearRect(0, 0, W, H);
+    if (!gl) drawCellFallback(ctx, W, H, sh[0] - fo[0] * Z, sh[1] - fo[1] * Z, Z, fade);
+    const ca = seg(p, 0.46, 0.56) * (1 - seg(p, 0.96, 1));
+    if (ca > 0.002) {
+      const st = cloudState(p);
+      drawCloud(jS, jCloud, {
+        ...st, keep: true, ink: "#fff", alpha: ca, cx: 0.5, glow: ca * (1 - seg(p, 0.85, 1)),
+        rot: lerp(0.4 * Math.sin(t * 0.3 + p * 4), t * 0.3 + p * 2, seg(p, 0.64, 0.8)),
+      });
+    }
+    drawStrand(ctx, W, H, lin(p, 0.03, 0.46), t, nx, ny);
+    // headline steps back into a blur as soon as the dive starts
+    const oh = 1 - seg(p, 0.02, 0.12);
+    hero.style.opacity = oh.toFixed(3);
+    hero.style.visibility = oh < 0.01 ? "hidden" : "visible";
+    hero.style.filter = oh < 0.99 ? `blur(${((1 - oh) * 10).toFixed(1)}px)` : "none";
+    showWindows(journey, p);
+    hudField.textContent = fov >= 1e-6 ? (fov * 1e6).toFixed(1) + " µm" : (fov * 1e9).toFixed(1) + " nm";
+    const z = 30e-6 / fov;
     hudZoom.textContent = "×" + (z < 100 ? z.toFixed(1) : Math.round(z).toLocaleString("en-US"));
     hudScene.textContent = sceneName(p);
   }
@@ -483,6 +684,7 @@
   links.addEventListener("click", (e) => { if (e.target.closest("a")) { links.classList.remove("open"); menu.setAttribute("aria-expanded", "false"); } });
   const navMap = new Map($$("a", links).map((a) => [a.getAttribute("href").slice(1), a]));
   const lightEls = $$("[data-light]");
+  let lastY = scrollY;
   function renderChrome() {
     // light sections under the nav, or the universe once it turns white
     const probe = 30;
@@ -492,6 +694,12 @@
     nav.classList.toggle("on-light", onLight);
     const jr = journey.getBoundingClientRect();
     hud.classList.toggle("off", jr.bottom < innerHeight * 0.5);
+    // the header steps aside while reading down past the opening, and returns on any upward scroll
+    const y = scrollY;
+    if (Math.abs(y - lastY) > 4) {
+      nav.classList.toggle("away", jr.bottom < innerHeight && y > lastY && !links.classList.contains("open"));
+      lastY = y;
+    }
     let current = null;
     navMap.forEach((_, id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); if (r.top <= innerHeight * 0.4 && r.bottom > innerHeight * 0.4) current = id; });
     navMap.forEach((a, id) => { a.classList.toggle("is-active", id === current); if (id === current) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
@@ -608,7 +816,7 @@
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (!RM) t += dt;
-    if (inView(journey)) renderJourney(t);
+    if (inView(journey)) renderJourney(t, dt);
     renderWords();
     if (inView(reader)) renderReader();
     if (inView(services)) renderServices(t);

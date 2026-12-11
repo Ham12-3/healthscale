@@ -14,7 +14,7 @@ Then open http://localhost:5173.
 
 | # | Scene | What happens |
 |---|---|---|
-| 1 | Journey | A particle cell. Scrolling dives into the nucleus, resolves a chromosome, then unwinds a double helix. A HUD shows field of view (30 µm → 3.4 nm) and zoom. |
+| 1 | Journey | A WebGL cell under a phase-contrast microscope sits beside the headline while a particle DNA strand spirals into its nucleus (the cursor pushes the strand and lights the cell). Scrolling dives through the nucleus into chromatin, which condenses into a chromosome and unwinds into a double helix. A HUD shows field of view (30 µm → 3.4 nm) and zoom; without WebGL a 2D fallback draws the cell. |
 | 2 | Approach | The paragraph lights up word by word. |
 | 3 | Reader | DNA → mRNA → codons → protein, one step per scroll. The spotlight follows the cursor. |
 | 4 | Services (light) | 01 DNA · 02 RNA · 03 AI + clinicians. The helix turns from wireframe into voxels, then letters. |
