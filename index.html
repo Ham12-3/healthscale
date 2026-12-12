@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -301,7 +301,34 @@
       </div>
     </section>
 
-    <!-- ============ 10. NUMBERS + FAQ (light) ============ -->
+    <!-- ============ 10. PROMISES (light, pinned) ============ -->
+    <section class="promise" id="promise" data-light aria-labelledby="promise-title">
+      <div class="pin promise__pin" id="promise-pin">
+        <canvas class="fill" id="promise-canvas" aria-hidden="true"></canvas>
+        <div class="promise__top">
+          <p class="kicker kicker--dark">Our promises</p>
+          <p class="promise__idx" aria-hidden="true"><b id="pr-idx">01</b> / 03</p>
+        </div>
+        <h2 class="promise__title" id="promise-title"><span class="dim">Less jargon.</span><br />More answers.</h2>
+        <div class="promise__quotes">
+          <figure class="promise__q on">
+            <blockquote><p>Every result comes back in plain language: what it means for you, and what to ask your doctor next.</p></blockquote>
+            <figcaption><b>Plain language</b> · Promise 01</figcaption>
+          </figure>
+          <figure class="promise__q">
+            <blockquote><p>Your genome stays yours. It is never sold, and you can delete your data and your sample whenever you choose.</p></blockquote>
+            <figcaption><b>Your data</b> · Promise 02</figcaption>
+          </figure>
+          <figure class="promise__q">
+            <blockquote><p>A genetic counsellor reviews every finding that could change your care before it reaches you.</p></blockquote>
+            <figcaption><b>Human review</b> · Promise 03</figcaption>
+          </figure>
+        </div>
+        <div class="promise__bar" aria-hidden="true"><i id="pr-bar"></i></div>
+      </div>
+    </section>
+
+    <!-- ============ 11. NUMBERS + FAQ (light) ============ -->
     <section class="facts light" id="faq" data-light aria-labelledby="faq-title">
       <div class="wrap">
         <ul class="numbers">
@@ -355,6 +382,6 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="script.js" defer></script>
+  <script src="script.js?v=6" defer></script>
 </body>
 </html>

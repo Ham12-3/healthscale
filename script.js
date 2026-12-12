@@ -134,7 +134,25 @@
       this.ctx = new AC();
       this.out = this.ctx.createGain(); this.out.gain.value = 0;
       const lp = this.ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 700;
-      lp.connect(this.out); this.out.connect(this.ctx.destination);
+      this.out.connect(this.ctx.destination);
+      this.lp = lp; this.v = {}; this.cut = -1;
+      const voice = (name, base) => { const g = this.ctx.createGain(); g.gain.value = 0; g.connect(this.out); this.v[name] = { g, base, cur: -1 }; return g; };
+      lp.connect(voice("dive", 1));
+      // the reader: a glass chord, slowly breathing
+      const glass = voice("glass", 1), trem = this.ctx.createGain(); trem.gain.value = 0.7; trem.connect(glass);
+      const tl = this.ctx.createOscillator(), tg = this.ctx.createGain(); tl.frequency.value = 0.15; tg.gain.value = 0.3; tl.connect(tg).connect(trem.gain); tl.start();
+      [523.25, 659.25, 783.99].forEach((f) => { const o = this.ctx.createOscillator(), g = this.ctx.createGain(); o.frequency.value = f; g.gain.value = 0.016; o.connect(g).connect(trem); o.start(); });
+      // the colours: a high shimmer
+      const shim = voice("shimmer", 1);
+      [[1567.98, 0], [1760, 4], [2093, -3]].forEach(([f, d], i) => {
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain(), l = this.ctx.createOscillator(), lg = this.ctx.createGain();
+        o.frequency.value = f; o.detune.value = d; g.gain.value = 0.004;
+        l.frequency.value = 0.21 + i * 0.13; lg.gain.value = 0.004; l.connect(lg).connect(g.gain);
+        o.connect(g).connect(shim); o.start(); l.start();
+      });
+      // promises and contact: a calm open fifth
+      const fifth = voice("fifth", 1), flp = this.ctx.createBiquadFilter(); flp.type = "lowpass"; flp.frequency.value = 900; flp.connect(fifth);
+      [220, 329.63, 440].forEach((f, i) => { const o = this.ctx.createOscillator(), g = this.ctx.createGain(); o.type = "triangle"; o.frequency.value = f; g.gain.value = [0.03, 0.022, 0.008][i]; o.connect(g).connect(flp); o.start(); });
       [[55, 0.09], [82.4, 0.05], [110, 0.04], [164.8, 0.015]].forEach(([f, g], i) => {
         const o = this.ctx.createOscillator(); o.type = i % 2 ? "triangle" : "sine"; o.frequency.value = f;
         const gn = this.ctx.createGain(); gn.gain.value = g;
@@ -157,6 +175,15 @@
       $$("[data-sound]").forEach((b) => b.setAttribute("aria-pressed", String(on)));
       $(".sound-pill__state").textContent = on ? "on" : "off";
       $(".sound-pill__hint").textContent = on ? "tap to turn off" : "tap to turn on";
+    },
+    mix(levels, cutoff) {
+      if (!this.ctx || !this.v) return;
+      const now = this.ctx.currentTime;
+      for (const k in levels) {
+        const v = this.v[k], target = levels[k] * v.base;
+        if (Math.abs(target - v.cur) > 0.02) { v.g.gain.setTargetAtTime(target, now, 0.6); v.cur = target; }
+      }
+      if (Math.abs(cutoff - this.cut) > 30) { this.lp.frequency.setTargetAtTime(cutoff, now, 0.3); this.cut = cutoff; }
     },
     tick(f = 520) {
       if (!this.on) return;
@@ -461,69 +488,117 @@ void main(){
   });
 
   /* =========================================================
-     Scene 4 — services: sketch → voxels → code
+     Scene 4 — services: one helix drawn three ways —
+     pencil sketch, lit voxels, letters
      ========================================================= */
   const services = $("#services"), steps = $$("#steps li"), svcCap = $("#svc-cap");
   const svcS = new Surface($("#svc-canvas"));
-  const SVC_SEQ = Array.from({ length: 34 }, () => BASES[(rand() * 4) | 0]);
-  const CAPS = ["sketch · 2 strands, 34 base pairs", "voxels · 238 blocks", "code · 68 letters"];
-  let svcMode = 0, svcStep = -1;
+  const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  // the helix laid out on a voxel grid
+  const VX = [], vSeen = new Set();
+  const VH = 13, VRAD = 3.4, TW = 0.4;
+  const addV = (x, y, z, b) => { const k = x + "," + y + "," + z; if (vSeen.has(k)) return; vSeen.add(k); VX.push({ x, y, z, b, d: rand() }); };
+  for (let y = -VH; y <= VH; y++) {
+    const a = y * TW, b = BASES[(rand() * 4) | 0];
+    const x1 = Math.round(VRAD * Math.cos(a)), z1 = Math.round(VRAD * Math.sin(a));
+    addV(x1, y, z1, b); addV(-x1, y, -z1, COMP[b]);
+    if (y % 2 === 0) for (let u = 1; u < 6; u++) { const k = u / 6; addV(Math.round(lerp(x1, -x1, k)), y, Math.round(lerp(z1, -z1, k)), u < 3 ? b : COMP[b]); }
+  }
+  const CAPS = ["sketch · 2 strands, " + (VH * 2 + 1) + " base pairs", "voxels · " + VX.length + " blocks", "code · " + VX.length + " letters"];
+  const LIGHT = (() => { const l = [-0.55, 0.65, -0.52], m = Math.hypot(...l); return l.map((v) => v / m); })();
+  let svF = 0, svHover = -1, svCur = -1;
+  steps.forEach((li, i) => {
+    li.addEventListener("pointerenter", () => { if (fine) svHover = i; });
+    li.addEventListener("pointerleave", () => { svHover = -1; });
+  });
+
   function renderServices(t) {
     const p = progress(services);
-    const step = Math.min(2, Math.floor(p * 3));
-    if (step !== svcStep) {
-      svcStep = step;
-      steps.forEach((s, i) => s.classList.toggle("is-on", i === step));
-      svcCap.textContent = CAPS[step];
-      Sound.tick(600 + step * 120);
+    // hold on each state, ease between them
+    const raw = clamp(p * 1.08, 0, 1) * 2, base = Math.min(1, Math.floor(raw)), fs = base + ease(lin(raw - base, 0.5, 1));
+    const target = svHover >= 0 ? svHover : fs;
+    svF = RM || Math.abs(svF - target) < 0.002 ? target : lerp(svF, target, svHover >= 0 ? 0.08 : 0.15);
+    const cur = Math.round(svF);
+    if (cur !== svCur) {
+      svCur = cur;
+      steps.forEach((s, i) => s.classList.toggle("is-on", i === cur));
+      svcCap.textContent = CAPS[cur];
+      Sound.tick(600 + cur * 120);
     }
-    svcMode += (step - svcMode) * (RM ? 1 : 0.08);
     const { x: ctx, w, h } = svcS;
     ctx.clearRect(0, 0, w, h);
-    const n = SVC_SEQ.length, H = h * 0.86, R = Math.min(w * 0.24, h * 0.17), cx = w / 2, top = (h - H) / 2;
-    const wts = [0, 1, 2].map((k) => clamp(1 - Math.abs(svcMode - k), 0, 1));
-    const pts = [];
-    for (let j = 0; j < n; j++) {
-      const a = j * 0.45 + t * 0.5, y = top + (H * j) / (n - 1);
-      const c = Math.cos(a), s = Math.sin(a);
-      pts.push({ y, x1: cx + R * c, z1: s, x2: cx - R * c, z2: -s, b: SVC_SEQ[j] });
-    }
-    ctx.strokeStyle = "#111"; ctx.fillStyle = "#111";
-    // 0 — wireframe
-    if (wts[0] > 0.01) {
-      ctx.globalAlpha = wts[0]; ctx.lineWidth = 1;
-      for (const key of ["x1", "x2"]) { ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(q[key], q.y) : ctx.moveTo(q[key], q.y))); ctx.stroke(); }
-      pts.forEach((q) => { ctx.beginPath(); ctx.moveTo(q.x1, q.y); ctx.lineTo(q.x2, q.y); ctx.stroke(); });
-      pts.forEach((q) => { [["x1", "z1"], ["x2", "z2"]].forEach(([k, zk]) => { ctx.beginPath(); ctx.arc(q[k], q.y, 2 + q[zk] * 1.2, 0, 6.283); ctx.stroke(); }); });
-    }
-    // 1 — voxels
-    if (wts[1] > 0.01) {
-      const cubes = [];
-      pts.forEach((q) => {
-        for (let u = 0; u <= 6; u++) { const k = u / 6; cubes.push({ x: lerp(q.x1, q.x2, k), y: q.y, z: lerp(q.z1, q.z2, k), edge: u === 0 || u === 6 }); }
-      });
-      cubes.sort((a, b) => a.z - b.z);
-      ctx.lineWidth = 1;
-      for (const c of cubes) {
-        const sz = (c.edge ? 11 : 7) * (1 + c.z * 0.18);
-        ctx.globalAlpha = wts[1] * (0.55 + 0.45 * (c.z + 1) / 2);
-        ctx.fillStyle = c.edge ? "#d6d6d2" : "#e2e2de";
-        ctx.fillRect(c.x - sz / 2, c.y - sz / 2, sz, sz);
-        ctx.strokeStyle = "#1a1a1a"; ctx.strokeRect(c.x - sz / 2, c.y - sz / 2, sz, sz);
+    const flat = w > h * 1.25; // a wide, short band (phones): lay the helix on its side
+    const span = VH * 2 + 2, girth = VRAD * 2 + 3;
+    const u = flat ? Math.min(w * 0.94 / span, h * 0.9 / girth) : Math.min(h * 0.9 / span, w * 0.8 / girth);
+    const cx = w / 2, cy = h / 2;
+    const ry = t * 0.22 + svF * 0.9, rx = -0.32;
+    const cyr = Math.cos(ry), syr = Math.sin(ry), cxr = Math.cos(rx), sxr = Math.sin(rx);
+    const rot = (x, y, z) => { const X = x * cyr + z * syr, Z0 = -x * syr + z * cyr; return [X, y * cxr - Z0 * sxr, y * sxr + Z0 * cxr]; };
+    const cam = span * 2.2;
+    const proj = (X, Y, Z) => { const s = cam / (cam + Z); return flat ? [cx + Y * u * s, cy + X * u * s, s] : [cx + X * u * s, cy - Y * u * s, s]; };
+
+    // 1. pencil sketch, re-drawn with a slow boil
+    const sk = 1 - seg(svF, 0, 0.8);
+    if (sk > 0.01) {
+      const boil = Math.floor(t * 7), jit = (i, k) => (Math.sin(i * 12.9898 + k * 78.233 + boil * 37.719) * 43758.5453 % 1) * 1.4;
+      ctx.strokeStyle = "#111"; ctx.lineWidth = 1;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let sd = 0; sd < 2; sd++) {
+          let prev = null;
+          for (let y = -VH; y <= VH + 0.01; y += 0.25) {
+            const a = y * TW + sd * Math.PI, P = rot(VRAD * Math.cos(a), y, VRAD * Math.sin(a)), q = proj(...P);
+            const pt = [q[0] + jit(y * 4 + sd, pass), q[1] + jit(y * 4 + sd + 9, pass)];
+            if (prev) {
+              ctx.globalAlpha = sk * (pass ? 0.28 : 0.7) * (0.35 + 0.65 * clamp(0.5 - P[2] / (VRAD * 2), 0, 1));
+              ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
+            }
+            prev = pt;
+          }
+        }
+        for (let y = -VH; y <= VH; y += 2) {
+          const a = y * TW, A = proj(...rot(VRAD * Math.cos(a), y, VRAD * Math.sin(a))), B = proj(...rot(-VRAD * Math.cos(a), y, -VRAD * Math.sin(a)));
+          ctx.globalAlpha = sk * (pass ? 0.22 : 0.5);
+          ctx.beginPath(); ctx.moveTo(A[0] + jit(y, pass + 3), A[1] + jit(y, pass + 5)); ctx.lineTo(B[0] + jit(y, pass + 7), B[1] + jit(y, pass + 11)); ctx.stroke();
+          if (!pass) { ctx.beginPath(); ctx.arc(A[0], A[1], 2.2, 0, 6.283); ctx.arc(B[0] + 2.2, B[1], 2.2, 0, 6.283); ctx.stroke(); }
+        }
       }
     }
-    // 2 — letters
-    if (wts[2] > 0.01) {
+
+    // 2 + 3. lit voxels and letters, sorted back to front
+    if (svF > 0.02) {
+      const ex = rot(1, 0, 0), ey = rot(0, 1, 0), ez = rot(0, 0, 1);
+      const faces = [ex, ex.map((v) => -v), ey, ey.map((v) => -v), ez, ez.map((v) => -v)];
+      const shade = faces.map((n) => { const l = 0.3 + 0.7 * Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]); const g = Math.round(80 + 170 * l); return `rgb(${g},${g},${g - 4})`; });
+      const vis = faces.map((n) => n[2] < -0.02);
+      const list = VX.map((v) => { const P = rot(v.x, v.y, v.z); return { v, P }; }).sort((a, b) => b.P[2] - a.P[2]);
+      ctx.lineWidth = 0.7; ctx.strokeStyle = "rgba(0,0,0,0.22)";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      pts.forEach((q) => {
-        [["x1", "z1", q.b], ["x2", "z2", COMP[q.b]]].forEach(([k, zk, letter]) => {
-          ctx.globalAlpha = wts[2] * (0.35 + 0.65 * (q[zk] + 1) / 2);
-          ctx.font = `500 ${Math.round(11 + 5 * (q[zk] + 1) / 2)}px "Geist Mono", monospace`;
-          ctx.fillStyle = "#111"; ctx.fillText(letter, q[k], q.y);
-        });
-        ctx.globalAlpha = wts[2] * 0.35;
-        for (let u = 1; u < 6; u++) { const k = u / 6; ctx.fillRect(lerp(q.x1, q.x2, k) - 1, q.y - 1, 2, 2); }
-      });
+      for (const { v, P } of list) {
+        const show = ease(clamp((svF - v.d * 0.6) / 0.4, 0, 1));
+        const gone = ease(clamp((svF - 1 - v.d * 0.6) / 0.4, 0, 1));
+        const hs = 0.46 * show * (1 - gone);
+        if (hs > 0.01) {
+          ctx.globalAlpha = 1;
+          for (let f = 0; f < 6; f++) {
+            if (!vis[f]) continue;
+            const n = faces[f], a = f < 2 ? ey : ex, b = f < 4 ? ez : ey;
+            const a2 = f >= 2 && f < 4 ? ex : a;
+            const c = [P[0] + n[0] * hs, P[1] + n[1] * hs, P[2] + n[2] * hs];
+            const corner = (s1, s2) => proj(c[0] + (a2[0] * s1 + b[0] * s2) * hs, c[1] + (a2[1] * s1 + b[1] * s2) * hs, c[2] + (a2[2] * s1 + b[2] * s2) * hs);
+            const q1 = corner(-1, -1), q2 = corner(1, -1), q3 = corner(1, 1), q4 = corner(-1, 1);
+            ctx.fillStyle = shade[f];
+            ctx.beginPath(); ctx.moveTo(q1[0], q1[1]); ctx.lineTo(q2[0], q2[1]); ctx.lineTo(q3[0], q3[1]); ctx.lineTo(q4[0], q4[1]); ctx.closePath();
+            ctx.fill(); ctx.stroke();
+          }
+        }
+        if (gone > 0.01) {
+          const q = proj(...P), depth = clamp(0.5 - P[2] / (VRAD * 2.4), 0, 1);
+          ctx.globalAlpha = gone * (0.3 + 0.7 * depth);
+          ctx.fillStyle = "#111";
+          ctx.font = `500 ${Math.max(8, Math.round(u * q[2] * (0.75 + 0.35 * depth)))}px "Geist Mono", monospace`;
+          ctx.fillText(v.b, q[0], q[1]);
+        }
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -554,7 +629,8 @@ void main(){
       const n = String(i + 1).padStart(2, "0");
       pIdx.textContent = n; pNum.textContent = n; pMol.textContent = d.kind.toUpperCase();
       pKind.textContent = `${d.kind.toUpperCase()} panel`;
-      pTitle.textContent = d.title; pDesc.textContent = d.desc;
+      if (instant) pTitle.textContent = d.title; else decode(pTitle, 520, d.title);
+      pTitle.setAttribute("aria-label", d.title); pDesc.textContent = d.desc;
       pGenes.innerHTML = d.genes.map((g) => `<li>${g}</li>`).join("");
       card.classList.remove("swap");
     };
@@ -703,7 +779,6 @@ void main(){
     let current = null;
     navMap.forEach((_, id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); if (r.top <= innerHeight * 0.4 && r.bottom > innerHeight * 0.4) current = id; });
     navMap.forEach((a, id) => { a.classList.toggle("is-active", id === current); if (id === current) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
-    $(".sound-pill").classList.toggle("hide", $("#contact").getBoundingClientRect().top < innerHeight * 0.6);
   }
 
   const cursor = $("#cursor");
@@ -711,7 +786,9 @@ void main(){
     let mx = -50, my = -50, cx = -50, cy = -50;
     addEventListener("pointermove", (e) => {
       mx = e.clientX; my = e.clientY; cursor.classList.add("on");
-      cursor.classList.toggle("big", !!e.target.closest("a, button, summary, input, select, textarea, label"));
+      const onPill = !!e.target.closest(".pill");
+      cursor.classList.toggle("hide", onPill);
+      cursor.classList.toggle("big", !onPill && !!e.target.closest("a, button, summary, input, select, textarea, label"));
     }, { passive: true });
     document.addEventListener("pointerleave", () => cursor.classList.remove("on"));
     const follow = () => { cx += (mx - cx) * (RM ? 1 : 0.22); cy += (my - cy) * (RM ? 1 : 0.22); cursor.style.transform = `translate3d(${cx}px,${cy}px,0)`; requestAnimationFrame(follow); };
@@ -810,6 +887,174 @@ void main(){
   });
 
   /* =========================================================
+     Promises — a nucleus in ink; each promise lights up word by word,
+     and words already read spiral into the nucleus, first read first gone
+     ========================================================= */
+  const promise = $("#promise"), prPin = $("#promise-pin"), prS = new Surface($("#promise-canvas"));
+  const prIdx = $("#pr-idx"), prBar = $("#pr-bar"), prQs = $$(".promise__q");
+  const prWords = prQs.map((fig) => {
+    const p = $("p", fig);
+    p.innerHTML = p.textContent.trim().split(/\s+/).map((w) => `<span class="w">${w}</span>`).join(" ");
+    return $$(".w", p).map((el) => ({ el, x: 0, y: 0 }));
+  });
+  let prMeasured = false, prActive = -1, prCenter = [0, 0];
+  const measurePromises = () => {
+    const pr = prPin.getBoundingClientRect();
+    prWords.flat().forEach((w) => { w.el.style.transform = ""; });
+    prWords.flat().forEach((w) => { const r = w.el.getBoundingClientRect(); w.x = r.left + r.width / 2 - pr.left; w.y = r.top + r.height / 2 - pr.top; });
+    prMeasured = true;
+  };
+  new ResizeObserver(() => { prMeasured = false; }).observe(prPin);
+  document.fonts && document.fonts.ready.then(() => { prMeasured = false; });
+
+  function inkNucleus(t) {
+    const { x: ctx, w, h } = prS;
+    ctx.clearRect(0, 0, w, h);
+    const mob = w < 700;
+    const cx = mob ? w * 0.5 : w * 0.68, cy = mob ? h * 0.46 : h * 0.4, R = Math.min(w, h) * (mob ? 0.17 : 0.15);
+    prCenter = [cx, cy];
+    ctx.strokeStyle = "#111"; ctx.fillStyle = "#111";
+    // messenger RNA streaming out through the pores: dashed rings, spinning outward
+    ctx.lineWidth = 1;
+    for (let k = 0; k < 7; k++) {
+      const ph = (t * 0.05 + k / 7) % 1, rr = R * (1.12 + ph * 1.9);
+      ctx.globalAlpha = 0.55 * clamp(ph * 5, 0, 1) * (1 - ph);
+      ctx.setLineDash([2, 5 + k]); ctx.lineDashOffset = (k % 2 ? 1 : -1) * t * 14;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rr, rr * 0.3, -0.1, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    // nuclear envelope, broken by pores
+    ctx.lineWidth = 1.3;
+    const NP = 44;
+    for (let i = 0; i < NP; i++) {
+      const a0 = (i / NP) * Math.PI * 2 + t * 0.03;
+      ctx.beginPath(); ctx.arc(cx, cy, R, a0, a0 + (Math.PI * 2 / NP) * 0.78); ctx.stroke();
+    }
+    ctx.globalAlpha = 0.35; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 0.93, 0, Math.PI * 2); ctx.stroke();
+    // the nucleolus: a dark seed at the heart
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, R * (0.13 + 0.01 * Math.sin(t * 1.2)), 0, Math.PI * 2); ctx.fill();
+    // a reader in orbit
+    const oa = t * 0.45;
+    ctx.beginPath(); ctx.arc(cx + Math.cos(oa) * R * 1.7, cy + Math.sin(oa) * R * 0.5 + R * 0.05, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function renderPromise(t) {
+    const p = progress(promise);
+    inkNucleus(t);
+    if (!prMeasured) measurePromises();
+    const qi = Math.min(prQs.length - 1, Math.floor(p * prQs.length)), q = clamp(p * prQs.length - qi, 0, 1);
+    if (qi !== prActive) {
+      prActive = qi;
+      prQs.forEach((f, i) => f.classList.toggle("on", i === qi));
+      prIdx.textContent = String(qi + 1).padStart(2, "0");
+    }
+    prBar.style.transform = `scaleX(${p.toFixed(4)})`;
+    const last = qi === prQs.length - 1, words = prWords[qi], n = words.length, [tx, ty] = prCenter;
+    words.forEach((w, i) => {
+      const k = i / n;
+      w.el.classList.toggle("on", q > 0.04 + (last ? 0.6 : 0.42) * k);
+      const s = last || RM ? 0 : ease(lin(q, 0.5 + 0.38 * k, 0.62 + 0.38 * k));
+      if (s <= 0) { if (w.el.style.transform) { w.el.style.transform = ""; w.el.style.opacity = ""; } return; }
+      const vx = w.x - tx, vy = w.y - ty, r = Math.hypot(vx, vy) * (1 - s), a = Math.atan2(vy, vx) + s * 2.4;
+      const nx = tx + r * Math.cos(a), ny = ty + r * Math.sin(a);
+      w.el.style.transform = `translate(${(nx - w.x).toFixed(1)}px,${(ny - w.y).toFixed(1)}px) scale(${(1 - 0.85 * s).toFixed(3)})`;
+      w.el.style.opacity = (1 - seg(s, 0.7, 1)).toFixed(3);
+    });
+    // words of the other promises rest in place
+    prWords.forEach((ws, j) => { if (j !== qi) ws.forEach((w) => { if (w.el.style.transform) { w.el.style.transform = ""; w.el.style.opacity = ""; } }); });
+  }
+
+  /* =========================================================
+     Hover layer (only for a real pointer)
+     ========================================================= */
+  // text decodes through the four letters, then settles on the real word
+  const GLYPHS = "ACGTU";
+  function decode(el, dur = 420, text) {
+    if (text === undefined) { if (el._dec) return; text = el.dataset.text || (el.dataset.text = el.textContent); }
+    if (RM) { el.textContent = text; return; }
+    const tok = (el._dec = {}), t0 = performance.now();
+    const step = (now) => {
+      if (el._dec !== tok) return;
+      const k = Math.min(1, (now - t0) / dur), done = Math.floor(k * text.length);
+      el.textContent = [...text].map((c, i) => (c === " " || i < done ? c : GLYPHS[(Math.random() * GLYPHS.length) | 0])).join("");
+      if (k < 1) requestAnimationFrame(step); else { el.textContent = text; el._dec = null; }
+    };
+    requestAnimationFrame(step);
+    // if frames stall (background tab), the real text still lands
+    setTimeout(() => { if (el._dec === tok) { el.textContent = text; el._dec = null; } }, dur + 150);
+  }
+  $$(".nav__links a, .foot a").forEach((a) => {
+    a.classList.add("ul");
+    if (!a.getAttribute("aria-label")) a.setAttribute("aria-label", a.textContent.trim());
+    if (fine) a.addEventListener("mouseenter", () => decode(a));
+  });
+  // the logo keeps its dot: only the word decodes
+  const logo = $(".logo");
+  if (logo) {
+    const word = document.createElement("span");
+    word.textContent = logo.textContent.trim();
+    [...logo.childNodes].forEach((n) => { if (n.nodeType === 3) n.remove(); });
+    logo.append(word);
+    logo.setAttribute("aria-label", "HealthScale, back to top");
+    if (fine) logo.addEventListener("mouseenter", () => decode(word));
+  }
+  // buttons: a fill grows from where the pointer entered, with a gentle magnetic pull
+  $$(".pill").forEach((b) => {
+    const set = (e) => {
+      const r = b.getBoundingClientRect();
+      b.style.setProperty("--x", e.clientX - r.left + "px");
+      b.style.setProperty("--y", e.clientY - r.top + "px");
+      b.style.setProperty("--d", Math.hypot(r.width, r.height) * 2.2 + "px");
+    };
+    b.addEventListener("pointerenter", set);
+    b.addEventListener("pointerleave", (e) => { set(e); b.style.translate = ""; });
+    if (fine && !RM) b.addEventListener("pointermove", (e) => {
+      const r = b.getBoundingClientRect();
+      b.style.translate = `${((e.clientX - r.left - r.width / 2) * 0.22).toFixed(1)}px ${((e.clientY - r.top - r.height / 2) * 0.32).toFixed(1)}px`;
+    });
+  });
+
+  // "Coming soon": the title decodes once as it scrolls into view
+  const soonSec = $("#soon"), soonTitle = $("#soon-title"), soonText = soonTitle.textContent;
+  let soonDone = false;
+  soonTitle.setAttribute("aria-label", soonText);
+  function renderSoonTitle() {
+    if (soonDone || RM) return;
+    const r = soonSec.getBoundingClientRect(), k = lin((innerHeight - r.top) / (innerHeight + r.height), 0.12, 0.3);
+    const done = Math.floor(k * soonText.length);
+    soonTitle.textContent = [...soonText].map((c, i) => (c === " " || i < done ? c : GLYPHS[(Math.random() * GLYPHS.length) | 0])).join("");
+    if (k >= 1) { soonTitle.textContent = soonText; soonDone = true; }
+  }
+
+  /* =========================================================
+     Sound: each scene has its own voice, cross-faded by scroll
+     ========================================================= */
+  const cover = (el) => { const r = el.getBoundingClientRect(); return clamp((Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / innerHeight, 0, 1); };
+  const approachEl = $("#approach"), labEl = $("#lab"), reportEl = $("#report"), faqEl = $("#faq"), contactEl = $("#contact");
+  function mixSound() {
+    if (!Sound.on) return;
+    const jp = progress(journey);
+    Sound.mix({
+      dive: clamp(cover(journey) + cover(approachEl) * 0.5, 0, 1),
+      glass: clamp(cover(reader) + cover(services) * 0.4 + cover(labEl) * 0.5, 0, 1),
+      shimmer: clamp(cover(uni) + cover(panels) * 0.35 + cover(soonSec) * 0.6, 0, 1),
+      fifth: clamp(cover(promise) + cover(faqEl) + cover(contactEl) + cover(reportEl) * 0.5, 0, 1),
+    }, 260 + 1700 * jp);
+  }
+  // the sound pill shows itself after the first real scroll, and again as the colours begin, only while sound is off
+  const pill = $(".sound-pill");
+  let pillUntil = 0, pillScrolled = false, pillUni = false;
+  const showPill = (ms = 7000) => { if (!Sound.on) pillUntil = performance.now() + ms; };
+  pill.addEventListener("click", () => { pillUntil = performance.now() + 2500; });
+  function renderPill() {
+    if (!pillScrolled && scrollY > 150) { pillScrolled = true; showPill(); }
+    if (!pillUni && progress(uni) > 0.02 && inView(uni)) { pillUni = true; showPill(); }
+    pill.classList.toggle("hide", performance.now() > pillUntil);
+  }
+
+  /* =========================================================
      Main loop
      ========================================================= */
   let t = 0, last = performance.now();
@@ -823,6 +1068,10 @@ void main(){
     if (inView(panels)) renderPanels();
     if (inView(soonC)) renderSoon(t);
     if (inView(uni)) renderUniverse(t);
+    if (inView(promise)) renderPromise(t);
+    if (inView(soonSec)) renderSoonTitle();
+    mixSound();
+    renderPill();
     renderChrome();
     requestAnimationFrame(frame);
   }
