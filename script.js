@@ -469,23 +469,141 @@ void main(){
   for (let i = 0; i < STAGE.length; i += 3) { const a = tr(toRNA(STAGE.slice(i, i + 3))); aaHTML += `<span class="aa ${a === "*" ? "stop" : ""}">${THREE[a]}</span>`; }
   $("#row-protein").innerHTML = aaHTML;
 
-  const reader = $("#reader"), readerPin = $("#reader-pin"), stage = $("#stage"), caps = $$("#caps li"), stageStep = $("#stage-step");
-  let readerStep = -1;
-  function renderReader() {
-    const p = progress(reader);
-    const step = Math.min(4, Math.floor(p * 5));
-    if (step === readerStep) return;
-    readerStep = step;
-    stage.dataset.step = String(step);
-    stageStep.textContent = `${step + 1} / 5`;
-    caps.forEach((c, i) => c.classList.toggle("on", i === step));
-    Sound.tick(330 + step * 90);
+  // a full-screen fragment shader on its own canvas; returns null when WebGL is unavailable
+  function makeGL(canvas, frag, names, opt = {}) {
+    try {
+      const g = canvas.getContext("webgl", { antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
+      if (!g) return null;
+      const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)); return s; };
+      const prog = g.createProgram();
+      g.attachShader(prog, sh(g.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"));
+      g.attachShader(prog, sh(g.FRAGMENT_SHADER, frag));
+      g.bindAttribLocation(prog, 0, "p");
+      g.linkProgram(prog);
+      if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog));
+      g.useProgram(prog);
+      g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+      g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+      g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+      const U = {}; names.forEach((n) => (U[n] = g.getUniformLocation(prog, n)));
+      const view = { gl: g, U, scale: opt.scale || 0.7, min: opt.min || 0.32, ft: 16 };
+      view.size = () => {
+        const d = Math.min(window.devicePixelRatio || 1, 2) * view.scale;
+        canvas.width = Math.max(1, Math.round(canvas.clientWidth * d)); canvas.height = Math.max(1, Math.round(canvas.clientHeight * d));
+        g.viewport(0, 0, canvas.width, canvas.height);
+      };
+      // keep the frame rate: drop the shader's resolution on slow machines
+      view.pace = (dt) => { view.ft = lerp(view.ft, dt * 1000, 0.05); if (view.ft > 30 && view.scale > view.min + 0.001) { view.scale = Math.max(view.min, view.scale - 0.06); view.size(); view.ft = 16; } };
+      new ResizeObserver(view.size).observe(canvas); view.size();
+      return view;
+    } catch (err) { console.warn("HealthScale: WebGL scene unavailable.", err); return null; }
   }
+
+  /* ---------- the eyepiece: an iris diaphragm, a specimen, a light that follows the cursor ---------- */
+  const READER_FRAG = `
+precision highp float;
+uniform vec2 uRes, uLight;
+uniform float uTime, uZoom, uAp, uFade, uFit;
+float h21(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1.,0.)),u.x), mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.,1.)),u.x), u.y); }
+float fbm(vec2 p){ float v=0., a=.55; for(int i=0;i<4;i++){ v+=a*vn(p); p=mat2(1.6,1.2,-1.2,1.6)*p+vec2(3.1,1.7); a*=.48; } return v; }
+vec2 turn(vec2 p,float a){ float c=cos(a), s=sin(a); return vec2(c*p.x-s*p.y, s*p.x+c*p.y); }
+void main(){
+  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y;
+  float t=uTime;
+  vec2 q=p/(uZoom*uFit);
+  float r=length(q), a=atan(q.y,q.x);
+  vec2 L=uLight;
+  float pool=exp(-dot(p-L,p-L)*8.);
+  float la=atan(L.y,L.x), lr=clamp(length(L)/.5,0.,1.);
+  // the specimen: a double helix, a little out of focus, drifting through the field
+  vec2 s=turn(q,-.42)*7.+vec2(t*.12,0.);
+  float ph=s.x*1.9, y1=sin(ph)*.9, dep=cos(ph);
+  float soft=.18*(1.-smoothstep(1.,8.,uZoom))+.05;
+  float st1=smoothstep(soft,0.,abs(s.y-y1)-.06)*(.55+.45*dep);
+  float st2=smoothstep(soft,0.,abs(s.y+y1)-.06)*(.55-.45*dep);
+  float rung=(1.-smoothstep(.03,.08,abs(fract(s.x*2.4)-.5)))*step(abs(s.y),abs(y1))*.45;
+  vec3 spec=vec3(st1+st2+rung)+fbm(q*14.+t*.04)*.14;
+  spec*=.1+1.6*pool;
+  // iris diaphragm: nine curved blades
+  float N=9., wedge=6.28318/N;
+  float aa=a+uAp*1.5+.3+r*2.4;
+  float k=mod(aa,wedge)-wedge*.5;
+  float poly=r*cos(k)/cos(wedge*.5);
+  float R0=mix(.06,.31,uAp);
+  float inAp=1.-smoothstep(R0-.002,R0+.002,poly);
+  float bid=floor(mod(aa,6.28318)/wedge);
+  float glint=pow(max(cos(a-la),0.),10.)*lr;
+  float edge=smoothstep(.035,0.,mod(aa,wedge))*.3;
+  vec3 blade=vec3(.05+.05*h21(vec2(bid,3.))+.35*glint*(.4+.6*r/.34)+edge*(.3+glint))*(1.-.4*smoothstep(R0,R0+.05,poly)*0.);
+  // the objective's barrel: bevels, rings, knurling, catching the light
+  float barrel=smoothstep(.338,.342,r)*(1.-smoothstep(.458,.462,r));
+  float rings=.08+.05*sin(r*220.)+.06*step(.43,r)*step(.5,fract(a*48./6.28318));
+  float bh=pow(max(cos(a-la),0.),6.)*.55*lr;
+  vec3 barrelCol=vec3(rings+bh*(.5+.5*sin(r*90.)));
+  barrelCol+=exp(-abs(r-.34)*500.)*.5+exp(-abs(r-.46)*350.)*.35;
+  // compose
+  vec3 col=vec3(fbm(p*3.+t*.02)*.02);
+  float inside=1.-smoothstep(.338,.342,r);
+  vec3 lens=mix(blade,spec,inAp);
+  // a reflection of the lamp on the glass
+  vec2 g=q-L*.14/(uZoom*uFit);
+  lens+=exp(-dot(g,g)*700.)*.45*inAp*(1.-smoothstep(1.5,3.,uZoom));
+  col=mix(col,lens,inside);
+  col=mix(col,barrelCol,barrel);
+  col*=1.-.35*dot(p,p);
+  col+=(h21(gl_FragCoord.xy+fract(t)*91.)-.5)*.03;
+  gl_FragColor=vec4(clamp(col,0.,1.)*uFade,1.);
+}`;
+  const reader = $("#reader"), readerPin = $("#reader-pin"), stage = $("#stage"), caps = $$("#caps li"), stageStep = $("#stage-step");
+  const rView = makeGL($("#reader-gl"), READER_FRAG, ["uRes", "uLight", "uTime", "uZoom", "uAp", "uFade", "uFit"]);
+  if (!rView) $("#reader-gl").style.display = "none";
+  const rAp = $("#r-ap"), rZoom = $("#r-zoom");
+  const lamp = { x: 0.25, y: 0.1, tx: 0.25, ty: 0.1, live: false, last: 0 };
   readerPin.addEventListener("pointermove", (e) => {
     const r = readerPin.getBoundingClientRect();
     readerPin.style.setProperty("--mx", ((e.clientX - r.left) / r.width * 100).toFixed(1) + "%");
     readerPin.style.setProperty("--my", ((e.clientY - r.top) / r.height * 100).toFixed(1) + "%");
+    lamp.tx = (e.clientX - r.left - r.width / 2) / r.height; lamp.ty = -(e.clientY - r.top - r.height / 2) / r.height;
+    lamp.live = true; lamp.last = performance.now();
   });
+  let readerStep = -2;
+  function renderReader(t, dt) {
+    const p = progress(reader);
+    // the light follows the pointer, and wanders on its own when there is none
+    if (!lamp.live || performance.now() - lamp.last > 4000) { lamp.tx = Math.sin(t * 0.45) * 0.42; lamp.ty = Math.sin(t * 0.31 + 1) * 0.2; }
+    lamp.x = lerp(lamp.x, lamp.tx, RM ? 1 : 0.07); lamp.y = lerp(lamp.y, lamp.ty, RM ? 1 : 0.07);
+    const kz = ease(lin(p, 0.16, 0.42)), zoom = Math.pow(17, kz);
+    // the aperture narrows when the lamp is near the centre, and closes for a moment now and then, like a blink
+    const bl = RM ? 9 : t % 6.5, dip = bl < 0.5 ? Math.sin((bl / 0.5) * Math.PI) : 0;
+    const ap = lerp(0.42 + 0.4 * clamp(Math.hypot(lamp.x, lamp.y) / 0.5, 0, 1), 1, kz) * (1 - 0.8 * dip * (1 - kz));
+    const fade = 1 - seg(p, 0.36, 0.46);
+    if (rView) { rView.gl.canvas.style.opacity = fade.toFixed(3); rView.gl.canvas.style.visibility = fade < 0.002 ? "hidden" : "visible"; }
+    if (rView && fade > 0.002) {
+      const { gl, U } = rView;
+      gl.uniform2f(U.uRes, gl.canvas.width, gl.canvas.height);
+      gl.uniform2f(U.uLight, lamp.x, lamp.y);
+      gl.uniform1f(U.uTime, t);
+      gl.uniform1f(U.uZoom, zoom);
+      gl.uniform1f(U.uAp, ap);
+      gl.uniform1f(U.uFade, fade);
+      gl.uniform1f(U.uFit, narrow() ? 0.5 : 0.92);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      rView.pace(dt);
+    }
+    rAp.textContent = "f/" + lerp(16, 1.4, ap).toFixed(1);
+    rZoom.textContent = "×" + zoom.toFixed(1);
+    stage.style.opacity = seg(p, 0.38, 0.47).toFixed(3);
+    showWindows(reader, p);
+    const step = p < 0.47 ? -1 : Math.min(4, Math.floor(lin(p, 0.47, 1) * 5));
+    if (step === readerStep) return;
+    readerStep = step;
+    stage.dataset.step = String(Math.max(0, step));
+    stageStep.textContent = `${Math.max(0, step) + 1} / 5`;
+    caps.forEach((c, i) => c.classList.toggle("on", i === step));
+    if (step >= 0) Sound.tick(330 + step * 90);
+  }
 
   /* =========================================================
      Scene 4 — services: one helix drawn three ways —
@@ -604,45 +722,355 @@ void main(){
   }
 
   /* =========================================================
-     Scene 6 — panels, one per scroll step
+     Scene 6 — panels: a reel of figure plates, read through a nanopore.
+     The reel opens on every panel as a slice around the pore; then each
+     plate crumples and is pulled through, and the next unwinds out.
      ========================================================= */
   const PANELS = [
-    { kind: "dna", title: "Hereditary cancer", desc: "Inherited variants linked to breast, ovarian, colon and other cancers. Knowing early opens the door to earlier screening and prevention.", genes: ["BRCA1", "BRCA2", "PALB2", "MLH1", "MSH2", "TP53"] },
-    { kind: "dna", title: "Pharmacogenomics", desc: "How your genes change the way you process common medicines. Results map to published prescribing guidelines.", genes: ["CYP2C19", "CYP2D6", "CYP2C9", "SLCO1B1", "VKORC1", "DPYD"] },
-    { kind: "dna", title: "Heart & metabolism", desc: "Genetic factors behind cholesterol, heart rhythm and cardiomyopathy. Conditions like familial hypercholesterolaemia are common, treatable and often missed.", genes: ["LDLR", "APOB", "PCSK9", "MYH7", "KCNQ1", "APOE"] },
-    { kind: "dna", title: "Carrier screening", desc: "Variants you could pass on, even if you're healthy. Useful before or during pregnancy.", genes: ["CFTR", "HBB", "SMN1", "HEXA", "GBA1"] },
-    { kind: "dna", title: "Nutrition & traits", desc: "Lactose, caffeine, folate, iron and other everyday biology, with guideline-backed actions where they exist.", genes: ["LCT", "CYP1A2", "MTHFR", "FTO", "HFE"] },
-    { kind: "rna", title: "Immune activity", desc: "Interferon and inflammation signatures from blood. Shows when your immune system is switched on, and lets you track it over time.", genes: ["IFI27", "IFI44L", "ISG15", "IL1B", "TNF"] },
-    { kind: "rna", title: "Stress & recovery", desc: "Expression patterns that shift with sleep, training and stress. Measured repeatedly, they show whether a change is reaching your cells.", genes: ["NR3C1", "FKBP5", "PER1", "HSPA1A"] },
-    { kind: "rna", title: "Viral RNA", desc: "Many viruses carry their genome as RNA. Sequencing can detect several from a single sample and identify the strain.", genes: ["SARS-CoV-2", "Influenza A/B", "RSV"] },
-    { kind: "rna", title: "Tumour transcriptome", desc: "RNA profiling of tumour tissue, ordered with your oncology team. Reveals fusions and expression that DNA alone can miss.", genes: ["ERBB2", "ESR1", "ALK fusions", "NTRK fusions"] },
-    { kind: "dna", title: "Whole genome", desc: "All ~3.2 billion letters, stored so they can be reinterpreted as the science improves, with no new sample needed.", genes: ["30× WGS", "SNVs", "CNVs", "Structural variants"] },
+    { kind: "dna", art: "ideo", title: "Hereditary cancer", desc: "Inherited variants linked to breast, ovarian, colon and other cancers. Knowing early opens the door to earlier screening and prevention.", genes: ["BRCA1", "BRCA2", "PALB2", "MLH1", "MSH2", "TP53"] },
+    { kind: "dna", art: "ideo", title: "Pharmacogenomics", desc: "How your genes change the way you process common medicines. Results map to published prescribing guidelines.", genes: ["CYP2C19", "CYP2D6", "CYP2C9", "SLCO1B1", "VKORC1", "DPYD"] },
+    { kind: "dna", art: "ideo", title: "Heart & metabolism", desc: "Genetic factors behind cholesterol, heart rhythm and cardiomyopathy. Conditions like familial hypercholesterolaemia are common, treatable and often missed.", genes: ["LDLR", "APOB", "PCSK9", "MYH7", "KCNQ1", "APOE"] },
+    { kind: "dna", art: "ideo", title: "Carrier screening", desc: "Variants you could pass on, even if you're healthy. Useful before or during pregnancy.", genes: ["CFTR", "HBB", "SMN1", "HEXA", "GBA1"] },
+    { kind: "dna", art: "ideo", title: "Nutrition & traits", desc: "Lactose, caffeine, folate, iron and other everyday biology, with guideline-backed actions where they exist.", genes: ["LCT", "CYP1A2", "MTHFR", "FTO", "HFE"] },
+    { kind: "rna", art: "heat", title: "Immune activity", desc: "Interferon and inflammation signatures from blood. Shows when your immune system is switched on, and lets you track it over time.", genes: ["IFI27", "IFI44L", "ISG15", "IL1B", "TNF"] },
+    { kind: "rna", art: "heat", title: "Stress & recovery", desc: "Expression patterns that shift with sleep, training and stress. Measured repeatedly, they show whether a change is reaching your cells.", genes: ["NR3C1", "FKBP5", "PER1", "HSPA1A"] },
+    { kind: "rna", art: "viral", title: "Viral RNA", desc: "Many viruses carry their genome as RNA. Sequencing can detect several from a single sample and identify the strain.", genes: ["SARS-CoV-2", "Influenza A/B", "RSV"] },
+    { kind: "rna", art: "circos", title: "Tumour transcriptome", desc: "RNA profiling of tumour tissue, ordered with your oncology team. Reveals fusions and expression that DNA alone can miss.", genes: ["ERBB2", "ESR1", "ALK fusions", "NTRK fusions"] },
+    { kind: "dna", art: "karyo", title: "Whole genome", desc: "All ~3.2 billion letters, stored so they can be reinterpreted as the science improves, with no new sample needed.", genes: ["30× WGS", "SNVs", "CNVs", "Structural variants"] },
   ];
-  const panels = $("#panels"), card = $("#panel-card");
-  const pIdx = $("#p-idx"), pNum = $("#p-num"), pMol = $("#p-mol"), pKind = $("#p-kind"), pTitle = $("#p-title"), pDesc = $("#p-desc"), pGenes = $("#p-genes"), ring = $("#portal-ring");
+
+  /* ---------- the plates: printed figures, drawn once into an atlas ---------- */
+  // chromosome length (Mb) and where its centromere sits (fraction from the top)
+  const CHR = { 1: [248, 0.5], 2: [242, 0.39], 3: [198, 0.46], 4: [190, 0.26], 5: [181, 0.27], 6: [171, 0.35], 7: [159, 0.38], 8: [145, 0.31], 9: [138, 0.35], 10: [134, 0.3], 11: [135, 0.39], 12: [133, 0.27], 13: [114, 0.15], 14: [107, 0.16], 15: [102, 0.17], 16: [90, 0.41], 17: [83, 0.3], 18: [80, 0.23], 19: [59, 0.45], 20: [64, 0.44], 21: [47, 0.26], 22: [51, 0.27], X: [156, 0.39], Y: [57, 0.18] };
+  // approximate locus of each gene: chromosome and position along it (illustrative)
+  const LOCUS = { BRCA1: [17, 0.53], BRCA2: [13, 0.25], PALB2: [16, 0.27], MLH1: [3, 0.18], MSH2: [2, 0.19], TP53: [17, 0.09], CYP2C19: [10, 0.72], CYP2D6: [22, 0.82], CYP2C9: [10, 0.76], SLCO1B1: [12, 0.16], VKORC1: [16, 0.35], DPYD: [1, 0.39], LDLR: [19, 0.19], APOB: [2, 0.09], PCSK9: [1, 0.22], MYH7: [14, 0.22], KCNQ1: [11, 0.02], APOE: [19, 0.76], CFTR: [7, 0.74], HBB: [11, 0.04], SMN1: [5, 0.38], HEXA: [15, 0.7], GBA1: [1, 0.62], LCT: [2, 0.55], CYP1A2: [15, 0.75], MTHFR: [1, 0.05], FTO: [16, 0.59], HFE: [6, 0.15] };
+  const INK = "#151515", PAPER = "#ebeae5", MONO = '"Geist Mono", ui-monospace, monospace', SANS = 'Geist, system-ui, sans-serif';
+  const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const rrect = (path, x, y, w, h, r) => { if (path.roundRect) path.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else path.rect(x, y, w, h); };
+
+  function chromosome(ctx, x, y, w, h, name) {
+    const [, cen] = CHR[name], rnd = mulberry(String(name).charCodeAt(0) * 131 + String(name).length * 7 + (+name || 0) * 97);
+    const path = new Path2D();
+    rrect(path, x, y, w, Math.max(2, h * cen - 1.5), w / 2);
+    rrect(path, x, y + h * cen + 1.5, w, Math.max(2, h * (1 - cen) - 1.5), w / 2);
+    ctx.save(); ctx.clip(path);
+    for (let s = 0; s < 1; ) {
+      const bw = 0.025 + rnd() * 0.06, g = rnd();
+      ctx.fillStyle = g < 0.35 ? PAPER : g < 0.6 ? "#bdbcb6" : g < 0.82 ? "#6e6d68" : "#1c1c1c";
+      ctx.fillRect(x, y + s * h, w, bw * h + 1); s += bw;
+    }
+    ctx.restore();
+    ctx.lineWidth = 1.1; ctx.strokeStyle = INK; ctx.stroke(path);
+  }
+
+  const ART = {
+    // the chromosomes these genes live on, with each locus marked
+    ideo(ctx, d, X, Y, W, H) {
+      const chrs = [...new Set(d.genes.map((g) => LOCUS[g][0]))].sort((a, b) => a - b);
+      const maxL = Math.max(...chrs.map((c) => CHR[c][0])), colW = W / chrs.length, cw = Math.min(22, colW * 0.2);
+      ctx.font = `400 11px ${MONO}`; ctx.fillStyle = "#555"; ctx.fillText("IDEOGRAM · GRCh38 · loci approximate", X, Y + 4);
+      chrs.forEach((c, ci) => {
+        const h = (H - 56) * (CHR[c][0] / maxL), x = X + ci * colW + colW * 0.08, y = Y + 26;
+        chromosome(ctx, x, y, cw, h, c);
+        ctx.fillStyle = INK; ctx.font = `500 12px ${MONO}`; ctx.fillText("chr" + c, x - 2, y + h + 18);
+        let lastY = -99;
+        d.genes.filter((g) => LOCUS[g][0] === c).sort((a, b) => LOCUS[a][1] - LOCUS[b][1]).forEach((g) => {
+          const gy = y + LOCUS[g][1] * h, ly = Math.max(gy, lastY + 16); lastY = ly;
+          ctx.strokeStyle = INK; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(x - 3, gy); ctx.lineTo(x + cw + 6, gy); ctx.lineTo(x + cw + 14, ly); ctx.lineTo(x + cw + 18, ly); ctx.stroke();
+          ctx.font = `500 11px ${MONO}`; ctx.fillStyle = INK; ctx.fillText(g, x + cw + 21, ly + 4);
+        });
+      });
+    },
+    // expression over twelve weekly samples
+    heat(ctx, d, X, Y, W, H, i) {
+      const rows = [...d.genes, "ACTB · ref"], cols = 12, lw = 92, cw = (W - lw) / cols, ch = Math.min(38, (H - 90) / rows.length);
+      ctx.font = `400 11px ${MONO}`; ctx.fillStyle = "#555"; ctx.fillText("EXPRESSION · 12 WEEKLY SAMPLES · z-score", X, Y + 4);
+      // a small dendrogram over the weeks
+      ctx.strokeStyle = INK; ctx.lineWidth = 1;
+      const top = Y + 56, dy = top - 8;
+      for (let c = 0; c < cols; c += 2) {
+        const x1 = X + lw + (c + 0.5) * cw, x2 = X + lw + (c + 1.5) * cw, hh = 8 + ((c * 7) % 11);
+        ctx.beginPath(); ctx.moveTo(x1, dy); ctx.lineTo(x1, dy - hh); ctx.lineTo(x2, dy - hh); ctx.lineTo(x2, dy); ctx.stroke();
+      }
+      rows.forEach((g, r) => {
+        const y = top + r * ch;
+        ctx.fillStyle = INK; ctx.font = `500 11px ${MONO}`; ctx.fillText(g, X, y + ch / 2 + 4);
+        for (let c = 0; c < cols; c++) {
+          let v;
+          if (r === rows.length - 1) v = 0.45 + 0.04 * Math.sin(c * 1.7);
+          else if (i === 5) v = 0.18 + 0.75 * Math.exp(-Math.pow((c - 4.5 - r * 0.25) / (1.6 + r * 0.2), 2)) * (r < 3 ? 1 : 0.7);
+          else v = 0.45 + 0.35 * Math.sin(c * 0.9 + r * 1.3) * (r % 2 ? 1 : -1) * (c > 6 ? 0.5 : 1);
+          const gv = Math.round(235 - 215 * clamp(v, 0, 1));
+          ctx.fillStyle = `rgb(${gv},${gv},${gv - 3})`; ctx.fillRect(X + lw + c * cw + 1, y + 1, cw - 2, ch - 2);
+        }
+      });
+      const ly = top + rows.length * ch + 26;
+      ctx.fillStyle = "#555"; ctx.font = `400 10px ${MONO}`;
+      for (let c = 0; c < cols; c += 3) ctx.fillText("W" + (c + 1), X + lw + c * cw + 2, ly - 10);
+      const grd = ctx.createLinearGradient(X + lw, 0, X + W, 0); grd.addColorStop(0, "#ebebe8"); grd.addColorStop(1, "#141414");
+      ctx.fillStyle = grd; ctx.fillRect(X + lw, ly, W - lw, 8);
+      ctx.fillStyle = "#555"; ctx.fillText("low", X + lw, ly + 22); ctx.textAlign = "right"; ctx.fillText("high", X + W, ly + 22); ctx.textAlign = "left";
+    },
+    // genome maps, with read coverage above each
+    viral(ctx, d, X, Y, W, H) {
+      const V = [
+        ["SARS-CoV-2", "29.9 kb · 1 segment", [["ORF1ab", 21.3], ["S", 3.8], ["3a", 0.8], ["E", 0.3], ["M", 0.7], ["N", 1.3]], 0],
+        ["Influenza A", "13.5 kb · 8 segments", [["PB2", 2.3], ["PB1", 2.3], ["PA", 2.2], ["HA", 1.8], ["NP", 1.6], ["NA", 1.4], ["M", 1], ["NS", 0.9]], 1],
+        ["RSV", "15.2 kb · 1 segment", [["NS1", 0.5], ["NS2", 0.5], ["N", 1.2], ["P", 0.9], ["M", 0.9], ["SH", 0.4], ["G", 0.9], ["F", 1.7], ["M2", 1], ["L", 6.5]], 0],
+      ];
+      ctx.font = `400 11px ${MONO}`; ctx.fillStyle = "#555"; ctx.fillText("GENOME MAPS · READ COVERAGE", X, Y + 4);
+      const band = (H - 20) / 3;
+      V.forEach(([name, meta, segs, gapped], vi) => {
+        const y = Y + 22 + vi * band, rnd = mulberry(vi * 71 + 5);
+        ctx.fillStyle = INK; ctx.font = `500 16px ${SANS}`; ctx.fillText(name, X, y + 14);
+        ctx.fillStyle = "#555"; ctx.font = `400 11px ${MONO}`; ctx.textAlign = "right"; ctx.fillText(meta, X + W, y + 14); ctx.textAlign = "left";
+        const total = segs.reduce((a, s) => a + s[1], 0), gap = gapped ? 5 : 1, usable = W - gap * (segs.length - 1);
+        // coverage
+        ctx.fillStyle = "#8a8984";
+        let cov = 0.6;
+        for (let x = 0; x < W; x += 3) { cov = clamp(cov + (rnd() - 0.5) * 0.18, 0.25, 1); const hh = cov * (band * 0.3); ctx.fillRect(X + x, y + 22 + band * 0.32 - hh, 2, hh); }
+        // genes
+        let x = X;
+        segs.forEach(([g, len], si) => {
+          const w = (len / total) * usable, gy = y + 26 + band * 0.32;
+          ctx.fillStyle = si % 2 ? "#2a2a2a" : PAPER; ctx.strokeStyle = INK; ctx.lineWidth = 1;
+          ctx.fillRect(x, gy, w, 16); ctx.strokeRect(x + 0.5, gy + 0.5, w - 1, 15);
+          if (w > 18) { ctx.fillStyle = si % 2 ? PAPER : INK; ctx.font = `500 10px ${MONO}`; ctx.fillText(g, x + 3, gy + 12); }
+          x += w + gap;
+        });
+      });
+    },
+    // fusions and amplifications drawn around the genome
+    circos(ctx, d, X, Y, W, H) {
+      ctx.font = `400 11px ${MONO}`; ctx.fillStyle = "#555"; ctx.fillText("FUSIONS & AMPLIFICATIONS · CIRCULAR GENOME", X, Y + 4);
+      const names = Object.keys(CHR).filter((c) => c !== "Y"), tot = names.reduce((a, c) => a + CHR[c][0], 0);
+      const cx = X + W / 2, cy = Y + 24 + (H - 24) / 2, R = Math.min(W, H - 24) * 0.38, gap = 0.012;
+      const at = {}; let a0 = -Math.PI / 2;
+      names.forEach((c) => {
+        const span = (CHR[c][0] / tot) * (Math.PI * 2 - gap * names.length);
+        at[c] = [a0, span];
+        ctx.strokeStyle = INK; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(cx, cy, R, a0, a0 + span); ctx.stroke();
+        ctx.strokeStyle = PAPER; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, a0 + span * 0.5, a0 + span * 0.52); ctx.stroke();
+        if (CHR[c][0] > 100 || c === "17" || c === "X") {
+          const m = a0 + span / 2; ctx.fillStyle = "#555"; ctx.font = `400 10px ${MONO}`; ctx.textAlign = "center";
+          ctx.fillText(c, cx + Math.cos(m) * (R + 18), cy + Math.sin(m) * (R + 18) + 3); ctx.textAlign = "left";
+        }
+        a0 += span + gap;
+      });
+      const pos = (c, f) => { const [s, sp] = at[c], a = s + sp * f; return [cx + Math.cos(a) * (R - 8), cy + Math.sin(a) * (R - 8), a]; };
+      const arc = (c1, f1, c2, f2, label) => {
+        const [x1, y1, a1] = pos(c1, f1), [x2, y2] = pos(c2, f2);
+        ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2); ctx.stroke();
+        ctx.fillStyle = INK; ctx.font = `500 11px ${MONO}`; const tx = cx + Math.cos(a1) * R * 0.55, ty = cy + Math.sin(a1) * R * 0.55;
+        ctx.fillText(label, tx - 30, ty);
+      };
+      arc("2", 0.12, "2", 0.2, "EML4–ALK");
+      arc("12", 0.05, "15", 0.86, "ETV6–NTRK3");
+      // amplification: stacked marks outside the ring
+      [["17", 0.48, "ERBB2 amp", 5], ["6", 0.88, "ESR1", 2]].forEach(([c, f, label, n]) => {
+        const [s, sp] = at[c], a = s + sp * f;
+        for (let k = 0; k < n; k++) { const rr = R + 10 + k * 6; ctx.fillStyle = INK; ctx.fillRect(cx + Math.cos(a) * rr - 2, cy + Math.sin(a) * rr - 2, 4, 4); }
+        ctx.font = `500 11px ${MONO}`; ctx.fillText(label, cx + Math.cos(a) * (R + 22 + n * 6) - 20, cy + Math.sin(a) * (R + 22 + n * 6));
+      });
+    },
+    // the whole karyotype
+    karyo(ctx, d, X, Y, W, H) {
+      ctx.font = `400 11px ${MONO}`; ctx.fillStyle = "#555"; ctx.fillText("KARYOTYPE · 22 + X + Y · 30× WGS", X, Y + 4);
+      const rows = [["1", "2", "3", "4", "5", "6", "7", "8"], ["9", "10", "11", "12", "13", "14", "15", "16"], ["17", "18", "19", "20", "21", "22", "X", "Y"]];
+      const rh = (H - 30) / 3, colW = W / 8;
+      rows.forEach((row, ri) => row.forEach((c, ci) => {
+        const h = (rh - 34) * (CHR[c][0] / 248), x = X + ci * colW + colW / 2 - 6, y = Y + 22 + ri * rh + (rh - 34 - h);
+        chromosome(ctx, x, y, 12, h, c);
+        ctx.fillStyle = INK; ctx.font = `500 11px ${MONO}`; ctx.textAlign = "center"; ctx.fillText(c, x + 6, Y + 22 + ri * rh + rh - 16); ctx.textAlign = "left";
+      }));
+    },
+  };
+
+  function drawPlate(ctx, i, W, H) {
+    const d = PANELS[i];
+    ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = INK; ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
+    ctx.font = `500 12px ${MONO}`; ctx.fillText(`HEALTHSCALE · ${d.kind.toUpperCase()} PANEL ${String(i + 1).padStart(2, "0")}`, 28, 40);
+    ctx.textAlign = "right"; ctx.fillText(`FIG. ${i + 1}`, W - 28, 40); ctx.textAlign = "left";
+    ctx.fillRect(28, 52, W - 56, 1);
+    ctx.font = `500 34px ${SANS}`; ctx.fillText(d.title, 28, 96);
+    ART[d.art](ctx, d, 28, 124, W - 56, H - 204, i);
+    ctx.fillStyle = INK; ctx.fillRect(28, H - 58, W - 56, 1);
+    ctx.fillStyle = "#555"; ctx.font = `400 11px ${MONO}`;
+    ctx.fillText("ILLUSTRATIVE FIGURE · NOT A RESULT", 28, H - 34);
+    ctx.textAlign = "right"; ctx.fillText(d.genes.slice(0, 3).join(" · "), W - 28, H - 34); ctx.textAlign = "left";
+  }
+  const PW = innerWidth < 700 ? 320 : 512, PH = Math.round(PW * 1.25);
+  const atlas = document.createElement("canvas"); atlas.width = PW * 4; atlas.height = PH * 3;
+  function paintAtlas() {
+    const x = atlas.getContext("2d");
+    x.fillStyle = "#111"; x.fillRect(0, 0, atlas.width, atlas.height);
+    PANELS.forEach((_, i) => { x.save(); x.translate((i % 4) * PW, Math.floor(i / 4) * PH); x.scale(PW / 512, PH / 640); drawPlate(x, i, 512, 640); x.restore(); });
+  }
+
+  /* ---------- the reel ---------- */
+  const REEL_FRAG = `
+precision highp float;
+uniform vec2 uRes, uBox, uC, uP, uMouse;
+uniform float uTime, uMos, uRot, uSo, uEi, uHasO, uOut, uIn, uVel, uPore, uHover;
+uniform sampler2D uAtlas;
+float h21(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1.,0.)),u.x), mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.,1.)),u.x), u.y); }
+vec2 turn(vec2 p,float a){ float c=cos(a), s=sin(a); return vec2(c*p.x-s*p.y, s*p.x+c*p.y); }
+vec3 plateTex(float i, vec2 uv){ uv=clamp(uv,.002,.998); float c=mod(i,4.), r=floor(i/4.); return texture2D(uAtlas, vec2((c+uv.x)/4., (r+uv.y)/3.)).rgb; }
+// the panel's own figure, blurred over the whole screen: the room it hangs in
+vec3 room(float i, vec2 p){ vec3 s=vec3(0.); for(int k=0;k<10;k++){ float a=float(k)*2.39996, rr=.05+.003*float(k); s+=plateTex(i,.5+vec2(p.x,-p.y)*.4+vec2(cos(a),sin(a))*rr); } return s*.1; }
+float folds(vec2 x){ float h=0., a=.5; for(int i=0;i<4;i++){ h+=abs(vn(x)-.5)*a; x=turn(x,.7)*2.1+vec2(1.3,4.1); a*=.5; } return h; }
+// a printed plate; cr crumples it: warped, ragged edges, folds catching the light
+vec4 plate(float i, vec2 q, vec2 hb, float cr, float seed){
+  vec2 n=q/hb, w=n;
+  if(cr>0.) w+=(vec2(vn(n*2.1+seed),vn(n*2.1+seed+7.3))-.5)*cr*.7+(vec2(vn(n*6.3+seed),vn(n*6.3-seed))-.5)*cr*.18;
+  float edge=max(abs(w.x),abs(w.y))+(vn(n*11.+seed)-.5)*cr*.35;
+  float m=1.-smoothstep(.988,1.,edge);
+  if(m<=0.) return vec4(0.);
+  float fr=floor(uTime*24.);
+  vec2 uv=vec2(w.x,-w.y)*.5+.5+(vec2(h21(vec2(fr,seed)),h21(vec2(seed,fr+3.)))-.5)*.0016;
+  vec3 c=plateTex(i,uv);
+  if(cr>.001){
+    float e=.015; vec2 x=n*2.6+seed; float h=folds(x), hx=folds(x+vec2(e,0.)), hy=folds(x+vec2(0.,e));
+    vec3 nn=normalize(vec3(-(hx-h)/e*cr*1.4,-(hy-h)/e*cr*1.4,1.)), L=normalize(vec3(-.5,.6,.65));
+    float dif=max(dot(nn,L),0.), sp=pow(max(dot(reflect(-L,nn),vec3(0.,0.,1.)),0.),18.);
+    c=c*mix(1.,.25+dif,cr)+sp*.25*cr;
+  }
+  return vec4(c,m);
+}
+float shade(vec2 q, vec2 hb){ vec2 d=max(abs(q)-hb,0.); return exp(-length(d)*9.); }
+void main(){
+  float mn=min(uRes.x,uRes.y); vec2 p=(gl_FragCoord.xy-.5*uRes)/mn, ext=uRes/mn;
+  float t=uTime, fr=floor(t*24.);
+  vec2 pp=p-uP; float r=length(pp), a=atan(pp.y,pp.x);
+  vec2 sw=turn(p-uC,uVel*.3/(length(p-uC)+.25));
+  vec3 col=room(uIn,sw)*.24;
+  if(uHasO>.5) col=mix(room(uOut,turn(sw,uSo*uSo*2.4)*(1.+uSo*.35))*.24,col,smoothstep(.55,.95,uSo));
+  // the opening: every panel as a slice around the pore, printed as a film negative
+  if(uMos>0.){
+    float aa=mod(a+uRot+uVel*.2/(r+.2)+3.14159,6.28318), st=6.28318/10., id=floor(aa/st), fa=fract(aa/st);
+    float ang=(id+.5)*st-3.14159-uRot; vec2 dir=vec2(cos(ang),sin(ang));
+    vec3 mc=(1.-plateTex(id,.5+vec2(pp.x-dir.x*.6,-(pp.y-dir.y*.6))/1.3))*.62;
+    mc*=smoothstep(.0015,.004,min(fa,1.-fa)*st*r);
+    float tick=step(.8,fract(aa/6.28318*120.))*(1.-smoothstep(0.,.004,abs(r-uPore*1.5)-.01));
+    col=mix(col,mix(mc,vec3(.7),tick*.6),uMos);
+  }
+  // the nanopore: a ring of eight proteins around a dark channel, strands drawn in
+  float d=r/uPore;
+  col+=pow(.5+.5*sin(a*7.+t*.9+3./(d+.3)),10.)*smoothstep(3.6,1.2,d)*smoothstep(1.,1.35,d)*.16;
+  float sub=mod(a+t*.12,6.28318/8.)-3.14159/8.;
+  float bead=smoothstep(.24,.15,length(vec2(cos(sub),sin(sub))*d-vec2(1.2,0.)));
+  col=mix(col,vec3(.42+.25*cos(sub*8.)),bead*.85);
+  col=mix(col,vec3(0.),1.-smoothstep(.95,1.,d));
+  col+=exp(-abs(d-1.)*32.)*.55;
+  // the outgoing plate crumples, then is pulled through the pore
+  if(uHasO>.5 && uSo<.995){
+    float s=uSo, cr=smoothstep(.03,.5,s), fl=smoothstep(.25,1.,s), fe=fl*fl;
+    float k=max(1.-.96*fe,.03); vec2 cen=mix(uC,uP,fl);
+    float spin=fe*2.6+fe*fe*3./(length(p-uP)+.3);
+    vec2 q=turn(p-cen,spin)/k, hb=uBox*mix(1.,.6,cr);
+    vec4 o=plate(uOut,q,hb,cr,uOut+1.);
+    o.a*=1.-smoothstep(.8,.97,s); o.rgb*=1.-.7*fl;
+    col*=1.-.5*shade(q,hb)*(1.-fl); col=mix(col,o.rgb,o.a);
+  }
+  // the incoming plate unwinds out of the pore, and leans toward the pointer
+  if(uEi>0.){
+    float e=uEi; vec2 cen=mix(uP,uC,e);
+    vec2 q=turn(p-cen,-(1.-e)*2.5)/max(e,.001);
+    vec2 tl=clamp((uMouse-uC)/uBox,-1.5,1.5)*.08*uHover*e;
+    q/=1.-dot(q/uBox,tl);
+    vec4 o=plate(uIn,q,uBox,0.,uIn+1.);
+    vec2 sh=q/uBox-clamp((uMouse-uC)/uBox,-1.5,1.5);
+    o.rgb+=.08*exp(-dot(sh,sh)*1.5)*uHover;
+    o.a*=smoothstep(0.,.2,e);
+    col*=1.-.55*shade(q,uBox)*e; col=mix(col,o.rgb,o.a);
+  }
+  // film: grain, flicker, a fleck of dust now and then, vignette
+  col+=(h21(gl_FragCoord.xy+fr*vec2(17.,31.))-.5)*.06;
+  col*=.95+.05*h21(vec2(fr,7.));
+  col-=.35*smoothstep(.005,0.,length((fract(gl_FragCoord.xy/uRes+vec2(h21(vec2(fr,4.)),h21(vec2(fr,8.))))-.5)*ext))*step(.75,h21(vec2(fr,2.)));
+  col*=1.-.3*pow(length(p/ext)*1.15,2.);
+  gl_FragColor=vec4(col,1.);
+}`;
+  const panels = $("#panels"), panelsPin = $("#panels-pin"), card = $("#panel-card"), reelIntro = $("#reel-intro");
+  const pIdx = $("#p-idx"), pKind = $("#p-kind"), pTitle = $("#p-title"), pDesc = $("#p-desc"), pGenes = $("#p-genes");
   $("#p-total").textContent = String(PANELS.length).padStart(2, "0");
   $("#p-all").textContent = `Show all panels (${PANELS.length})`;
-  let panelIdx = -1, swapTimer;
+  paintAtlas();
+  const reel = makeGL($("#reel-gl"), REEL_FRAG, ["uRes", "uBox", "uC", "uP", "uMouse", "uTime", "uMos", "uRot", "uSo", "uEi", "uHasO", "uOut", "uIn", "uVel", "uPore", "uHover", "uAtlas"], { scale: 0.9, min: 0.6 });
+  const uploadAtlas = () => {
+    if (!reel) return;
+    const g = reel.gl;
+    if (!reel.tex) { reel.tex = g.createTexture(); }
+    g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, reel.tex);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, atlas);
+    [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]].forEach(([k, v]) => g.texParameteri(g.TEXTURE_2D, k, v));
+    g.uniform1i(reel.U.uAtlas, 0);
+  };
+  uploadAtlas();
+  // the figures use the page fonts: draw them again once the fonts have arrived
+  if (document.fonts) document.fonts.ready.then(() => { paintAtlas(); uploadAtlas(); });
+  const reel2d = $("#reel-2d");
+  if (!reel) { $("#reel-gl").style.display = "none"; reel2d.hidden = false; }
+  const r2 = reel ? null : new Surface(reel2d);
+
+  const rm = { x: 0, y: 0, in: false };
+  panelsPin.addEventListener("pointermove", (e) => {
+    const r = panelsPin.getBoundingClientRect(), mn = Math.min(r.width, r.height);
+    rm.x = (e.clientX - r.left - r.width / 2) / mn; rm.y = -(e.clientY - r.top - r.height / 2) / mn; rm.in = fine;
+  });
+  panelsPin.addEventListener("pointerleave", () => { rm.in = false; });
+
+  let panelIdx = -1, hover = 0, vel = 0, lastScroll = scrollY;
   function setPanel(i, instant) {
     const d = PANELS[i];
-    const apply = () => {
-      const n = String(i + 1).padStart(2, "0");
-      pIdx.textContent = n; pNum.textContent = n; pMol.textContent = d.kind.toUpperCase();
-      pKind.textContent = `${d.kind.toUpperCase()} panel`;
-      if (instant) pTitle.textContent = d.title; else decode(pTitle, 520, d.title);
-      pTitle.setAttribute("aria-label", d.title); pDesc.textContent = d.desc;
-      pGenes.innerHTML = d.genes.map((g) => `<li>${g}</li>`).join("");
-      card.classList.remove("swap");
-    };
-    ring.style.setProperty("--rot", `${i * -36}deg`);
-    clearTimeout(swapTimer);
-    if (instant) apply(); else { card.classList.add("swap"); swapTimer = setTimeout(apply, 220); }
+    pIdx.textContent = String(i + 1).padStart(2, "0");
+    pKind.textContent = `${d.kind.toUpperCase()} panel · fig. ${i + 1}`;
+    if (instant) pTitle.textContent = d.title; else decode(pTitle, 520, d.title);
+    pTitle.setAttribute("aria-label", d.title); pDesc.textContent = d.desc;
+    pGenes.innerHTML = d.genes.map((g) => `<li>${g}</li>`).join("");
   }
-  function renderPanels() {
-    const i = Math.min(PANELS.length - 1, Math.floor(progress(panels) * PANELS.length));
-    if (i === panelIdx) return;
-    const first = panelIdx < 0;
-    panelIdx = i; setPanel(i, first); if (!first) Sound.tick(780);
+  // scroll position of a panel's resting state, for "Show all"
+  const panelTop = (i) => panels.offsetTop + (0.1 + ((i + 0.7) / PANELS.length) * 0.88) * (panels.offsetHeight - innerHeight);
+
+  function renderPanels(t, dt) {
+    const p = progress(panels), N = PANELS.length, mob = narrow();
+    const f = lin(p, 0.1, 0.98) * N, idx = Math.min(N - 1, Math.floor(f)), local = idx === N - 1 && f >= N ? 1 : f - idx;
+    const so = ease(lin(local, 0, 0.42)), ei = ease(lin(local, 0.1, 0.45));
+    const mos = 1 - seg(p, 0.05, 0.13);
+    const shown = ei > 0.5 ? idx : Math.max(0, idx - 1);
+    if (shown !== panelIdx) { const first = panelIdx < 0; panelIdx = shown; setPanel(shown, first); if (!first) Sound.tick(780); }
+    card.style.opacity = seg(p, 0.09, 0.15).toFixed(3);
+    reelIntro.style.opacity = mos.toFixed(3);
+    reelIntro.style.visibility = mos < 0.01 ? "hidden" : "visible";
+    const v = (scrollY - lastScroll) / innerHeight; lastScroll = scrollY;
+    vel = lerp(vel, clamp(v * 30, -3, 3), 0.1);
+    hover = lerp(hover, rm.in ? 1 : 0, 0.08);
+    const C = mob ? [0, 0.44] : [0.27, 0.03], B = mob ? [0.25, 0.3125] : [0.26, 0.325];
+    const P = [lerp(C[0], 0, mos), lerp(C[1], 0, mos)];
+    if (reel) {
+      const { gl, U } = reel;
+      gl.uniform2f(U.uRes, gl.canvas.width, gl.canvas.height);
+      gl.uniform2f(U.uBox, B[0], B[1]); gl.uniform2f(U.uC, C[0], C[1]); gl.uniform2f(U.uP, P[0], P[1]);
+      gl.uniform2f(U.uMouse, rm.x, rm.y);
+      gl.uniform1f(U.uTime, t); gl.uniform1f(U.uMos, mos); gl.uniform1f(U.uRot, t * 0.03 + p * 2);
+      gl.uniform1f(U.uSo, so); gl.uniform1f(U.uEi, ei); gl.uniform1f(U.uHasO, idx > 0 ? 1 : 0);
+      gl.uniform1f(U.uOut, Math.max(0, idx - 1)); gl.uniform1f(U.uIn, idx);
+      gl.uniform1f(U.uVel, RM ? 0 : vel); gl.uniform1f(U.uPore, lerp(0.13, 0.055, seg(p, 0.05, 0.15))); gl.uniform1f(U.uHover, hover);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      reel.pace(dt);
+    } else if (r2) {
+      // without WebGL: the plate itself, fading between panels
+      const { x: ctx, w, h } = r2, mn = Math.min(w, h);
+      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+      const pw = B[0] * 2 * mn, ph = B[1] * 2 * mn, px = w / 2 + C[0] * mn - pw / 2, py = h / 2 - C[1] * mn - ph / 2;
+      ctx.globalAlpha = ei; ctx.drawImage(atlas, (idx % 4) * PW, Math.floor(idx / 4) * PH, PW, PH, px, py, pw, ph);
+      ctx.globalAlpha = 1;
+    }
   }
   setPanel(0, true); panelIdx = 0;
 
@@ -664,8 +1092,7 @@ void main(){
     if (btn) {
       modal.close();
       const i = +btn.dataset.i;
-      const top = panels.offsetTop + ((i + 0.5) / PANELS.length) * (panels.offsetHeight - innerHeight);
-      window.scrollTo({ top, behavior: RM ? "auto" : "smooth" });
+      window.scrollTo({ top: panelTop(i), behavior: RM ? "auto" : "smooth" });
     }
   });
   $("#p-cta").addEventListener("click", () => { $("#wl-int").value = PANELS[Math.max(0, panelIdx)].kind; });
@@ -1063,9 +1490,9 @@ void main(){
     if (!RM) t += dt;
     if (inView(journey)) renderJourney(t, dt);
     renderWords();
-    if (inView(reader)) renderReader();
+    if (inView(reader)) renderReader(t, dt);
     if (inView(services)) renderServices(t);
-    if (inView(panels)) renderPanels();
+    if (inView(panels)) renderPanels(t, dt);
     if (inView(soonC)) renderSoon(t);
     if (inView(uni)) renderUniverse(t);
     if (inView(promise)) renderPromise(t);

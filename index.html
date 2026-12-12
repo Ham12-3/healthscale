@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -87,12 +87,15 @@
     <!-- ============ 3. READER (central dogma) ============ -->
     <section class="reader" id="reader" aria-labelledby="reader-title">
       <div class="pin reader__pin" id="reader-pin">
+        <canvas class="reader__gl" id="reader-gl" aria-hidden="true"></canvas>
         <div class="tag-hud" aria-hidden="true">
-          <div><span>ribosome</span></div>
+          <div><span>objective</span> <b>100× oil</b></div>
           <div><span>light</span> <b>follows the cursor</b></div>
-          <div><span>rate</span> <b>≈6 aa / s</b></div>
+          <div><span>aperture</span> <b id="r-ap">f/8.0</b> · <span>zoom</span> <b id="r-zoom">×1.0</b></div>
         </div>
         <h2 id="reader-title" class="sr-only">How a cell reads its DNA</h2>
+        <p class="rsay" data-win="-1,0,0.12,0.18">A lens looks at life.</p>
+        <p class="rsay" data-win="0.2,0.26,0.34,0.4">Only light brings it into focus.</p>
         <figure class="stage" id="stage" data-step="0" aria-hidden="true">
           <div class="stage__row stage__row--lab"><span>DNA · coding 5′</span><span id="stage-step">1 / 5</span></div>
           <div class="stage__row stage__row--seq" id="row-coding"></div>
@@ -194,14 +197,16 @@
 
     <!-- ============ 6. PANELS ============ -->
     <section class="panels" id="panels" aria-labelledby="panels-title">
-      <div class="pin panels__pin">
+      <div class="pin panels__pin" id="panels-pin">
+        <canvas class="reel-gl" id="reel-gl" aria-hidden="true"></canvas>
+        <canvas class="reel-gl" id="reel-2d" aria-hidden="true" hidden></canvas>
         <div class="panels__top">
           <h2 id="panels-title" class="kicker">Test panels · DNA &amp; RNA</h2>
           <p class="counter" aria-hidden="true"><b id="p-idx">01</b> — <span id="p-total">10</span></p>
         </div>
-        <div class="portal" aria-hidden="true">
-          <div class="portal__ring" id="portal-ring"></div>
-          <div class="portal__core"><b id="p-mol">DNA</b><span id="p-num">01</span></div>
+        <div class="reel-intro" id="reel-intro" aria-hidden="true">
+          <span>10 panels · DNA &amp; RNA</span>
+          <b>Scroll to read them</b>
         </div>
         <div class="panel-card" id="panel-card" aria-live="polite">
           <p class="panel-card__kind" id="p-kind">DNA panel</p>
@@ -382,6 +387,6 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="script.js?v=6" defer></script>
+  <script src="script.js?v=10" defer></script>
 </body>
 </html>
